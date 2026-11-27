@@ -1,0 +1,29 @@
+@import "tailwindcss";
+
+@theme {
+  --color-warm-white: #FAF8F5;
+  --color-surface-alt: #F3EFE8;
+  --color-border-warm: #E6DFD3;
+  --color-deep-violet: #4C1D95;
+  --color-deep-violet-dark: #3B1378;
+  --color-champagne: #C6A15B;
+  --color-champagne-dark: #A6823F;
+  --color-ink: #1E1B2E;
+  --color-ink-muted: #645E78;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-serif: "Cormorant Garamond", Georgia, serif;
+}
+
+body {
+  font-family: var(--font-sans);
+  background-color: #FAF8F5;
+  color: #1E1B2E;
+}
+
+.font-invite-serif {
+  font-family: "Cormorant Garamond", Georgia, serif;
+}
+
+.font-invite-editorial {
+  font-family: "Playfair Display", Georgia, serif;
+}

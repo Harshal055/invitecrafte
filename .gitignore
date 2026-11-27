@@ -1,0 +1,21 @@
+# Dependencies
+node_modules/
+
+# Build & cache outputs
+dist/
+build/
+.expo/
+.expo-shared/
+.vite/
+
+# Environment & local runtime data
+.env
+.env.local
+backend/data/db.json
+backend/uploads/*
+!backend/uploads/.gitkeep
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.log
