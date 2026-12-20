@@ -4,21 +4,27 @@ import path from "path";
 import { fileURLToPath } from "url";
 import crypto from "crypto";
 import bcrypt from "bcryptjs";
+import rateLimit from "express-rate-limit";
 import QRCode from "qrcode";
 import {
   STARTER_TEMPLATES,
   DESIGN_THEMES,
   REVEAL_STYLES,
-  applyAiDesignInstruction,
   interpolateText,
   canGuestSeeSubEvent,
+  parseEventDate,
 } from "../../../packages/design-engine/index.js";
+import { SUBSCRIPTION_PLANS } from "../../../packages/shared-types/index.js";
 import { store, persistStore } from "../services/dataService.js";
+import { generateOrEditWithAi } from "../services/aiService.js";
+import { createCheckoutOrder, verifyCheckoutSignature } from "../services/billingService.js";
+import { storeImageDataUrl } from "../services/mediaService.js";
+import { sendPasswordResetEmail, sendVerificationEmail } from "../services/mailService.js";
 import { generateInviteToken, hashToken, signAccessToken } from "../utils/tokens.js";
-import { requireAuth } from "../middleware/auth.js";
+import { requireAuth, resolveUser } from "../middleware/auth.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const UPLOADS_DIR = path.resolve(__dirname, "../../uploads");
+const UPLOADS_DIR = process.env.UPLOADS_DIR || path.resolve(__dirname, "../../uploads");
 
 const router = express.Router();
 
@@ -36,12 +42,24 @@ function computeEventStats(eventId) {
   };
 }
 
+function findOwnedEvent(eventId, userId) {
+  return store.events.find((e) => e.id === eventId && e.ownerId === userId) || null;
+}
+
+function findOwnedGuest(guestId, userId) {
+  const guest = store.guests.find((g) => g.id === guestId);
+  if (!guest) return null;
+  const event = findOwnedEvent(guest.eventId, userId);
+  if (!event) return null;
+  return { guest, event };
+}
+
 function normalizePhone(phone = "") {
   const digits = String(phone).replace(/\D/g, "");
   return digits.length > 10 ? digits.slice(-10) : digits;
 }
 
-function makeUniqueSlug(baseText) {
+function makeUniqueSlug(baseText, ownEventId = null) {
   const base =
     String(baseText || "event")
       .toLowerCase()
@@ -50,18 +68,106 @@ function makeUniqueSlug(baseText) {
       .slice(0, 32) || "event";
   let candidate = base;
   let n = 2;
-  while (store.events.some((e) => e.slug === candidate)) {
+  while (store.events.some((e) => e.slug === candidate && e.id !== ownEventId)) {
     candidate = `${base}-${n}`;
     n += 1;
   }
   return candidate;
 }
 
+// Keeps the countdown / calendar date in step with the date printed on the card
+function syncEventDateWithCard(event, previousFields = {}) {
+  const fields = event.designData?.fields || {};
+  if (
+    fields.dateLabel === previousFields.dateLabel &&
+    fields.timeLabel === previousFields.timeLabel
+  ) {
+    return;
+  }
+  event.eventDate = parseEventDate(fields.dateLabel, fields.timeLabel) || event.eventDate;
+}
+
+function makeUniquePassCode(guest) {
+  const shortTag =
+    guest.name
+      .replace(/[^A-Za-z]/g, "")
+      .slice(0, 4)
+      .toUpperCase() || "VIP";
+  let code;
+  do {
+    code = `IC-${shortTag}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+  } while (store.guests.some((g) => g.eventId === guest.eventId && g.rsvp?.passCode === code));
+  return code;
+}
+
 // --- Auth ---
-router.post("/auth/register", async (req, res) => {
+const MIN_PASSWORD_LENGTH = 8;
+const RESET_TOKEN_TTL_MS = 60 * 60 * 1000; // 1 hour
+const VERIFY_TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+
+// Stricter limit for endpoints that guess passwords or send email
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: "Too many attempts. Please wait a few minutes and try again." },
+});
+
+function toPublicUser(user) {
+  return {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    emailVerified: user.emailVerified === true,
+    subscription: user.subscription,
+  };
+}
+
+function webBaseUrl(req) {
+  const configured = process.env.PUBLIC_WEB_URL?.trim();
+  if (configured) return configured.replace(/\/$/, "");
+  if (process.env.NODE_ENV === "production") return `${req.protocol}://${req.get("host")}`;
+  return "http://localhost:5173";
+}
+
+// Stores only a hash of the one-time token, so a leaked database can't be used to reset passwords
+function issueOneTimeToken(user, hashField, expiresField, ttlMs) {
+  const rawToken = crypto.randomBytes(32).toString("hex");
+  user[hashField] = hashToken(rawToken);
+  user[expiresField] = new Date(Date.now() + ttlMs).toISOString();
+  return rawToken;
+}
+
+function findUserByOneTimeToken(rawToken, hashField, expiresField) {
+  if (!rawToken || typeof rawToken !== "string") return null;
+  const tokenHash = hashToken(rawToken);
+  const user = store.users.find((u) => u[hashField] && u[hashField] === tokenHash);
+  if (!user) return null;
+  if (!user[expiresField] || new Date(user[expiresField]).getTime() < Date.now()) return null;
+  return user;
+}
+
+async function sendVerificationLink(req, user) {
+  const rawToken = issueOneTimeToken(user, "emailVerifyTokenHash", "emailVerifyExpiresAt", VERIFY_TOKEN_TTL_MS);
+  persistStore();
+  const link = `${webBaseUrl(req)}/verify-email?token=${rawToken}`;
+  try {
+    await sendVerificationEmail(user, link);
+  } catch (err) {
+    console.error("[InviteCraft Mail] Verification email failed:", err.message);
+  }
+}
+
+router.post("/auth/register", authLimiter, async (req, res) => {
   const { name, email, password } = req.body || {};
   if (!name || !email || !password) {
     return res.status(400).json({ success: false, message: "Name, email, and password are required." });
+  }
+  if (String(password).length < MIN_PASSWORD_LENGTH) {
+    return res
+      .status(400)
+      .json({ success: false, message: `Password must be at least ${MIN_PASSWORD_LENGTH} characters.` });
   }
 
   const normalizedEmail = String(email).toLowerCase().trim();
@@ -74,23 +180,21 @@ router.post("/auth/register", async (req, res) => {
     id: `user-${Date.now()}`,
     name: String(name).trim(),
     email: normalizedEmail,
-    passwordHash: await bcrypt.hash(String(password), 8),
+    passwordHash: await bcrypt.hash(String(password), 10),
+    emailVerified: false,
     role: "user",
     subscription: { plan: "free", expiresAt: null },
     createdAt: new Date().toISOString(),
   };
   store.users.push(user);
   persistStore();
+  await sendVerificationLink(req, user);
 
   const token = signAccessToken(user);
-  return res.status(201).json({
-    success: true,
-    token,
-    user: { id: user.id, name: user.name, email: user.email, subscription: user.subscription },
-  });
+  return res.status(201).json({ success: true, token, user: toPublicUser(user) });
 });
 
-router.post("/auth/login", async (req, res) => {
+router.post("/auth/login", authLimiter, async (req, res) => {
   const { email, password } = req.body || {};
   const normalizedEmail = String(email || "").toLowerCase().trim();
   const user = store.users.find((u) => u.email === normalizedEmail);
@@ -105,19 +209,143 @@ router.post("/auth/login", async (req, res) => {
   }
 
   const token = signAccessToken(user);
+  return res.json({ success: true, token, user: toPublicUser(user) });
+});
+
+// Always answers the same way, so nobody can use it to find out which emails have accounts
+router.post("/auth/forgot-password", authLimiter, async (req, res) => {
+  const normalizedEmail = String(req.body?.email || "").toLowerCase().trim();
+  const user = normalizedEmail ? store.users.find((u) => u.email === normalizedEmail) : null;
+
+  if (user) {
+    const rawToken = issueOneTimeToken(user, "passwordResetTokenHash", "passwordResetExpiresAt", RESET_TOKEN_TTL_MS);
+    persistStore();
+    const link = `${webBaseUrl(req)}/reset-password?token=${rawToken}`;
+    try {
+      await sendPasswordResetEmail(user, link);
+    } catch (err) {
+      console.error("[InviteCraft Mail] Password reset email failed:", err.message);
+    }
+  }
+
   return res.json({
     success: true,
-    token,
-    user: { id: user.id, name: user.name, email: user.email, subscription: user.subscription },
+    message: "If an account exists for that email, we've sent a link to reset the password.",
   });
+});
+
+router.post("/auth/reset-password", authLimiter, async (req, res) => {
+  const { token, password } = req.body || {};
+  if (!password || String(password).length < MIN_PASSWORD_LENGTH) {
+    return res
+      .status(400)
+      .json({ success: false, message: `Password must be at least ${MIN_PASSWORD_LENGTH} characters.` });
+  }
+
+  const user = findUserByOneTimeToken(token, "passwordResetTokenHash", "passwordResetExpiresAt");
+  if (!user) {
+    return res.status(400).json({
+      success: false,
+      code: "INVALID_TOKEN",
+      message: "This reset link is invalid or has expired. Please request a new one.",
+    });
+  }
+
+  user.passwordHash = await bcrypt.hash(String(password), 10);
+  user.passwordResetTokenHash = null;
+  user.passwordResetExpiresAt = null;
+  // Opening the emailed link proves they own the address
+  user.emailVerified = true;
+  // Sign out every other device that was using the old password
+  user.passwordChangedAt = new Date().toISOString();
+  persistStore();
+
+  const accessToken = signAccessToken(user);
+  return res.json({ success: true, token: accessToken, user: toPublicUser(user) });
+});
+
+router.post("/auth/verify-email", authLimiter, (req, res) => {
+  const user = findUserByOneTimeToken(req.body?.token, "emailVerifyTokenHash", "emailVerifyExpiresAt");
+  if (!user) {
+    return res.status(400).json({
+      success: false,
+      code: "INVALID_TOKEN",
+      message: "This confirmation link is invalid or has expired. Sign in to get a new one.",
+    });
+  }
+
+  user.emailVerified = true;
+  user.emailVerifyTokenHash = null;
+  user.emailVerifyExpiresAt = null;
+  persistStore();
+  return res.json({ success: true, user: toPublicUser(user) });
+});
+
+router.post("/auth/resend-verification", authLimiter, requireAuth, async (req, res) => {
+  const user = store.users.find((u) => u.id === req.user.sub);
+  if (!user) return res.status(404).json({ success: false, message: "User not found" });
+  if (user.emailVerified === true) {
+    return res.json({ success: true, alreadyVerified: true, user: toPublicUser(user) });
+  }
+  await sendVerificationLink(req, user);
+  return res.json({ success: true, message: `We've sent a new confirmation link to ${user.email}.` });
 });
 
 router.get("/users/me", requireAuth, (req, res) => {
   const user = store.users.find((u) => u.id === req.user.sub);
   if (!user) return res.status(404).json({ success: false, message: "User not found" });
+  return res.json({ success: true, user: toPublicUser(user) });
+});
+
+// --- Billing & Plan Upgrades (Razorpay + Sandbox UPI) ---
+router.get("/billing/plans", (req, res) => {
   return res.json({
     success: true,
-    user: { id: user.id, name: user.name, email: user.email, subscription: user.subscription },
+    mode: process.env.RAZORPAY_KEY_ID?.trim() ? "razorpay" : "sandbox",
+    plans: SUBSCRIPTION_PLANS,
+  });
+});
+
+router.post("/billing/create-order", resolveUser, async (req, res) => {
+  try {
+    const order = await createCheckoutOrder(req.body?.planId, req.user.sub);
+    return res.json({ success: true, ...order });
+  } catch (err) {
+    return res.status(err.statusCode || 500).json({ success: false, message: err.message });
+  }
+});
+
+router.post("/billing/verify", resolveUser, (req, res) => {
+  const { planId, orderId, paymentId = "pay_upi_sandbox", signature = "" } = req.body || {};
+  const plan = SUBSCRIPTION_PLANS.find((p) => p.id === planId && p.priceInr > 0);
+  if (!plan) {
+    return res.status(400).json({ success: false, message: "Invalid subscription plan." });
+  }
+
+  if (!verifyCheckoutSignature({ orderId, paymentId, signature })) {
+    return res.status(400).json({ success: false, message: "Payment signature verification failed." });
+  }
+
+  const user = store.users.find((u) => u.id === req.user.sub);
+  if (!user) {
+    return res.status(404).json({ success: false, message: "User account not found." });
+  }
+
+  user.subscription = {
+    plan: plan.id,
+    expiresAt: null,
+    updatedAt: new Date().toISOString(),
+    lastOrderId: orderId,
+    lastPaymentId: paymentId,
+  };
+  persistStore();
+
+  const token = signAccessToken(user);
+  return res.json({
+    success: true,
+    token,
+    user: toPublicUser(user),
+    message: `Upgraded to ${plan.name}!`,
   });
 });
 
@@ -136,16 +364,20 @@ router.get("/templates", (req, res) => {
   });
 });
 
-// --- Events ---
-router.get("/events", (req, res) => {
-  const enriched = store.events.map((evt) => ({
+// --- Events (Scoped per User) ---
+router.get("/events", resolveUser, (req, res) => {
+  const ownedEvents = store.events.filter((evt) => evt.ownerId === req.user.sub);
+  const ownedIds = new Set(ownedEvents.map((e) => e.id));
+  const enriched = ownedEvents.map((evt) => ({
     ...evt,
+    photos: evt.photos || [],
     stats: computeEventStats(evt.id),
   }));
-  return res.json({ success: true, events: enriched, guests: store.guests });
+  const guests = store.guests.filter((g) => ownedIds.has(g.eventId));
+  return res.json({ success: true, events: enriched, guests });
 });
 
-router.post("/events", (req, res) => {
+router.post("/events", resolveUser, async (req, res) => {
   const {
     title,
     eventType,
@@ -161,8 +393,11 @@ router.post("/events", (req, res) => {
     ? JSON.parse(JSON.stringify(designData))
     : JSON.parse(JSON.stringify(template.designData));
 
+  let aiProvider = "none";
   if (prompt && String(prompt).trim()) {
-    resolvedDesign = applyAiDesignInstruction(resolvedDesign, String(prompt));
+    const aiResult = await generateOrEditWithAi(resolvedDesign, String(prompt));
+    resolvedDesign = aiResult.designData;
+    aiProvider = aiResult.provider;
   }
 
   const category = eventType || template.category;
@@ -172,14 +407,17 @@ router.post("/events", (req, res) => {
   const event = {
     id: `evt-${Date.now()}`,
     slug: makeUniqueSlug(resolvedDesign.fields.headline || resolvedTitle),
-    ownerId: "user-demo-1",
+    ownerId: req.user.sub,
     eventType: category,
     title: resolvedTitle,
     accessMode: req.body?.accessMode === "public" ? "public" : "private",
     privateLockEnabled: Boolean(req.body?.privateLockEnabled),
     privatePin: String(req.body?.privatePin || "").slice(0, 8),
     hosts: { primaryName: "", secondaryName: "" },
-    eventDate: eventDate || "2027-05-20T19:00:00+05:30",
+    eventDate:
+      eventDate ||
+      parseEventDate(resolvedDesign.fields.dateLabel, resolvedDesign.fields.timeLabel) ||
+      "2027-05-20T19:00:00+05:30",
     venue: venue || {
       name: resolvedDesign.fields.venueName,
       address: resolvedDesign.fields.venueAddress,
@@ -189,6 +427,7 @@ router.post("/events", (req, res) => {
     },
     templateId: template.id,
     designData: resolvedDesign,
+    photos: [],
     status: "draft",
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
@@ -196,27 +435,30 @@ router.post("/events", (req, res) => {
 
   store.events.unshift(event);
   persistStore();
-  return res.status(201).json({ success: true, event: { ...event, stats: computeEventStats(event.id) } });
+  return res.status(201).json({
+    success: true,
+    aiProvider,
+    event: { ...event, stats: computeEventStats(event.id) },
+  });
 });
 
-router.get("/events/:id", (req, res) => {
-  const event = store.events.find((e) => e.id === req.params.id);
+router.get("/events/:id", resolveUser, (req, res) => {
+  const event = findOwnedEvent(req.params.id, req.user.sub);
   if (!event) return res.status(404).json({ success: false, message: "Event not found" });
   const guests = store.guests.filter((g) => g.eventId === event.id);
   return res.json({
     success: true,
-    event: { ...event, stats: computeEventStats(event.id) },
+    event: { ...event, photos: event.photos || [], stats: computeEventStats(event.id) },
     guests,
   });
 });
 
-router.patch("/events/:id", (req, res) => {
-  const event = store.events.find((e) => e.id === req.params.id);
+router.patch("/events/:id", resolveUser, (req, res) => {
+  const event = findOwnedEvent(req.params.id, req.user.sub);
   if (!event) return res.status(404).json({ success: false, message: "Event not found" });
 
   const allowed = [
     "title",
-    "slug",
     "eventType",
     "designData",
     "venue",
@@ -227,10 +469,18 @@ router.patch("/events/:id", (req, res) => {
     "privateLockEnabled",
     "privatePin",
   ];
+  const previousFields = { ...(event.designData?.fields || {}) };
   for (const key of allowed) {
     if (req.body && req.body[key] !== undefined) {
       event[key] = req.body[key];
     }
+  }
+
+  if (req.body?.slug) {
+    event.slug = makeUniqueSlug(req.body.slug, event.id);
+  }
+  if (req.body?.eventDate === undefined) {
+    syncEventDateWithCard(event, previousFields);
   }
 
   if (event.designData?.fields) {
@@ -249,14 +499,35 @@ router.patch("/events/:id", (req, res) => {
   return res.json({ success: true, event: { ...event, stats: computeEventStats(event.id) } });
 });
 
-router.delete("/events/:id", (req, res) => {
-  const idx = store.events.findIndex((e) => e.id === req.params.id);
+router.delete("/events/:id", resolveUser, (req, res) => {
+  const idx = store.events.findIndex((e) => e.id === req.params.id && e.ownerId === req.user.sub);
   if (idx === -1) return res.status(404).json({ success: false, message: "Event not found" });
   store.events.splice(idx, 1);
   store.guests = store.guests.filter((g) => g.eventId !== req.params.id);
   store.links = store.links.filter((l) => l.eventId !== req.params.id);
   persistStore();
   return res.json({ success: true });
+});
+
+// --- Host Photo Wall Moderation ---
+router.delete("/events/:id/photos/:photoId", resolveUser, (req, res) => {
+  const event = findOwnedEvent(req.params.id, req.user.sub);
+  if (!event) return res.status(404).json({ success: false, message: "Event not found" });
+
+  const target = (event.photos || []).find((p) => p.id === req.params.photoId);
+  event.photos = (event.photos || []).filter((p) => p.id !== req.params.photoId);
+  if (target?.url?.startsWith("/uploads/")) {
+    const filePath = path.join(UPLOADS_DIR, path.basename(target.url));
+    if (fs.existsSync(filePath)) {
+      try {
+        fs.unlinkSync(filePath);
+      } catch {}
+    }
+  }
+
+  event.updatedAt = new Date().toISOString();
+  persistStore();
+  return res.json({ success: true, photos: event.photos });
 });
 
 // --- Guests & Personalized Links ---
@@ -295,13 +566,15 @@ function createGuestRecord(eventId, { name, phone = "", email = "", plusOneAllow
   return guest;
 }
 
-router.get("/events/:id/guests", (req, res) => {
-  const guests = store.guests.filter((g) => g.eventId === req.params.id);
+router.get("/events/:id/guests", resolveUser, (req, res) => {
+  const event = findOwnedEvent(req.params.id, req.user.sub);
+  if (!event) return res.status(404).json({ success: false, message: "Event not found" });
+  const guests = store.guests.filter((g) => g.eventId === event.id);
   return res.json({ success: true, guests });
 });
 
-router.post("/events/:id/guests", (req, res) => {
-  const event = store.events.find((e) => e.id === req.params.id);
+router.post("/events/:id/guests", resolveUser, (req, res) => {
+  const event = findOwnedEvent(req.params.id, req.user.sub);
   if (!event) return res.status(404).json({ success: false, message: "Event not found" });
 
   const { name, phone = "", email = "", plusOneAllowed = true, group = "general" } = req.body || {};
@@ -314,8 +587,8 @@ router.post("/events/:id/guests", (req, res) => {
   return res.status(201).json({ success: true, guest });
 });
 
-router.post("/events/:id/guests/import", (req, res) => {
-  const event = store.events.find((e) => e.id === req.params.id);
+router.post("/events/:id/guests/import", resolveUser, (req, res) => {
+  const event = findOwnedEvent(req.params.id, req.user.sub);
   if (!event) return res.status(404).json({ success: false, message: "Event not found" });
 
   const items = Array.isArray(req.body?.guests) ? req.body.guests : [];
@@ -329,9 +602,10 @@ router.post("/events/:id/guests/import", (req, res) => {
   return res.status(201).json({ success: true, guests: created });
 });
 
-router.patch("/guests/:guestId", (req, res) => {
-  const guest = store.guests.find((g) => g.id === req.params.guestId);
-  if (!guest) return res.status(404).json({ success: false, message: "Guest not found" });
+router.patch("/guests/:guestId", resolveUser, (req, res) => {
+  const match = findOwnedGuest(req.params.guestId, req.user.sub);
+  if (!match) return res.status(404).json({ success: false, message: "Guest not found" });
+  const { guest } = match;
 
   if (typeof req.body?.shared === "boolean") {
     guest.shared = req.body.shared;
@@ -360,8 +634,12 @@ function extractPassCode(raw = "") {
   return (qrMatch ? qrMatch[1] : text).toUpperCase().trim();
 }
 
-router.post("/events/:id/checkin", (req, res) => {
-  const eventId = req.params.id;
+router.post("/events/:id/checkin", resolveUser, (req, res) => {
+  const event = findOwnedEvent(req.params.id, req.user.sub);
+  if (!event) {
+    return res.status(404).json({ success: false, status: "INVALID", message: "Event not found." });
+  }
+  const eventId = event.id;
   const code = extractPassCode(req.body?.code || req.body?.qrData || "");
   if (!code) {
     return res.status(400).json({
@@ -427,18 +705,20 @@ router.post("/events/:id/checkin", (req, res) => {
   });
 });
 
-router.post("/guests/:guestId/reset-checkin", (req, res) => {
-  const guest = store.guests.find((g) => g.id === req.params.guestId);
-  if (!guest) return res.status(404).json({ success: false, message: "Guest not found" });
+router.post("/guests/:guestId/reset-checkin", resolveUser, (req, res) => {
+  const match = findOwnedGuest(req.params.guestId, req.user.sub);
+  if (!match) return res.status(404).json({ success: false, message: "Guest not found" });
+  const { guest } = match;
   guest.checkedIn = false;
   guest.checkedInAt = null;
   persistStore();
   return res.json({ success: true, guest });
 });
 
-router.post("/guests/:guestId/regenerate", (req, res) => {
-  const guest = store.guests.find((g) => g.id === req.params.guestId);
-  if (!guest) return res.status(404).json({ success: false, message: "Guest not found" });
+router.post("/guests/:guestId/regenerate", resolveUser, (req, res) => {
+  const match = findOwnedGuest(req.params.guestId, req.user.sub);
+  if (!match) return res.status(404).json({ success: false, message: "Guest not found" });
+  const { guest } = match;
 
   const newToken = generateInviteToken();
   guest.token = newToken;
@@ -473,7 +753,6 @@ router.get("/public/events/:slug", (req, res) => {
     return res.status(404).json({ success: false, message: "Event link not found." });
   }
 
-  // Privacy: never leak venue address, Google Maps, schedule, or guest list before phone verification!
   return res.json({
     success: true,
     event: {
@@ -505,13 +784,18 @@ router.post("/public/events/:slug/access", (req, res) => {
     });
   }
 
-  // 1. Check if this phone number is already on the host's invited guest list
   const existingGuest = store.guests.find(
     (g) =>
-      g.eventId === event.id &&
-      g.status !== "revoked" &&
-      normalizePhone(g.phone) === normalized
+      g.eventId === event.id && normalizePhone(g.phone) === normalized
   );
+
+  if (existingGuest?.status === "revoked") {
+    return res.status(403).json({
+      success: false,
+      code: "REVOKED",
+      message: "This invitation is no longer active. Please contact the host.",
+    });
+  }
 
   if (existingGuest) {
     return res.json({
@@ -523,7 +807,6 @@ router.post("/public/events/:slug/access", (req, res) => {
     });
   }
 
-  // 2. If event is PRIVATE (invite-only), block uninvited numbers completely!
   if ((event.accessMode || "private") === "private") {
     return res.status(403).json({
       success: false,
@@ -533,7 +816,6 @@ router.post("/public/events/:slug/access", (req, res) => {
     });
   }
 
-  // 3. If event is PUBLIC (open registration), require guest name and create their personalized link!
   const guestName = String(req.body?.name || "").trim();
   if (!guestName) {
     return res.status(400).json({
@@ -560,18 +842,40 @@ router.post("/public/events/:slug/access", (req, res) => {
   });
 });
 
-// --- AI Design Assistant ---
-router.post("/ai/edit", (req, res) => {
+// --- AI Design Generator & Editing Assistant ---
+router.post("/ai/generate", resolveUser, async (req, res) => {
+  const { templateId = "tpl-royal-wedding", prompt = "", designData } = req.body || {};
+  if (!String(prompt || "").trim()) {
+    return res.status(400).json({ success: false, message: "prompt is required." });
+  }
+
+  const template = STARTER_TEMPLATES.find((t) => t.id === templateId) || STARTER_TEMPLATES[0];
+  const base = designData
+    ? JSON.parse(JSON.stringify(designData))
+    : JSON.parse(JSON.stringify(template.designData));
+
+  const { designData: generated, provider } = await generateOrEditWithAi(base, prompt);
+  return res.json({
+    success: true,
+    designData: generated,
+    aiProvider: provider,
+    summary: `Generated design (${provider}) for: "${prompt}"`,
+  });
+});
+
+router.post("/ai/edit", resolveUser, async (req, res) => {
   const { designData, prompt, eventId } = req.body || {};
   if (!designData || !prompt) {
     return res.status(400).json({ success: false, message: "designData and prompt are required." });
   }
 
-  const updated = applyAiDesignInstruction(designData, prompt);
+  const { designData: updated, provider } = await generateOrEditWithAi(designData, prompt);
   if (eventId) {
-    const event = store.events.find((e) => e.id === eventId);
+    const event = findOwnedEvent(eventId, req.user.sub);
     if (event) {
+      const previousFields = event.designData?.fields;
       event.designData = updated;
+      syncEventDateWithCard(event, previousFields);
       event.updatedAt = new Date().toISOString();
       persistStore();
     }
@@ -580,11 +884,12 @@ router.post("/ai/edit", (req, res) => {
   return res.json({
     success: true,
     designData: updated,
-    summary: `Applied structured AI styling for: "${prompt}"`,
+    aiProvider: provider,
+    summary: `Applied AI styling (${provider}) for: "${prompt}"`,
   });
 });
 
-// --- Public Personalized Invitation & RSVP (No Login Required) ---
+// --- Public Personalized Invitation, RSVP & Photo Wall (No Login Required) ---
 function isCodeValidForGuest(event, guest, suppliedCode = "") {
   const code = String(suppliedCode || "").trim();
   if (!code) return false;
@@ -609,7 +914,6 @@ router.get("/public/invites/:token", (req, res) => {
     return res.status(404).json({ success: false, message: "Invitation not found." });
   }
 
-  // Enforce Private Lock if enabled by host: hide venue, schedule & full card until verified!
   const suppliedCode = String(req.query.verify || "");
   if (event.privateLockEnabled && !isCodeValidForGuest(event, guest, suppliedCode)) {
     const hasPhone = normalizePhone(guest.phone).length >= 4;
@@ -635,7 +939,6 @@ router.get("/public/invites/:token", (req, res) => {
   guest.lastViewedAt = now;
   persistStore();
 
-  // Collect public guest blessings (first names + messages only, no contact details!)
   const wishes = store.guests
     .filter((g) => g.eventId === event.id && g.rsvp?.message && g.rsvp.message.trim())
     .slice(0, 8)
@@ -645,7 +948,6 @@ router.get("/public/invites/:token", (req, res) => {
       message: g.rsvp.message,
     }));
 
-  // Per-guest sub-event privacy: filter schedule BEFORE sending JSON so uninvited private parties stay completely hidden!
   const filteredDesignData = JSON.parse(JSON.stringify(event.designData));
   if (Array.isArray(filteredDesignData.schedule)) {
     filteredDesignData.schedule = filteredDesignData.schedule.filter((item) =>
@@ -673,6 +975,7 @@ router.get("/public/invites/:token", (req, res) => {
         rsvp: guest.rsvp,
       },
       wishes,
+      photos: event.photos || [],
       viewCount: link.viewCount,
     },
   });
@@ -708,9 +1011,13 @@ router.post("/public/invites/:token/rsvp", (req, res) => {
     return res.status(404).json({ success: false, message: "Invitation link is invalid or revoked." });
   }
 
+  const event = store.events.find((e) => e.id === link.eventId);
   const guest = store.guests.find((g) => g.id === link.guestId);
-  if (!guest || guest.status === "revoked") {
+  if (!event || !guest || guest.status === "revoked") {
     return res.status(404).json({ success: false, message: "Guest not found." });
+  }
+  if (event.privateLockEnabled && !isCodeValidForGuest(event, guest, req.body?.verify)) {
+    return res.status(403).json({ success: false, message: "Please unlock this invitation first." });
   }
 
   const { status, guestCount = 1, message = "" } = req.body || {};
@@ -718,19 +1025,16 @@ router.post("/public/invites/:token/rsvp", (req, res) => {
     return res.status(400).json({ success: false, message: "Invalid RSVP status." });
   }
 
-  const shortTag = guest.name
-    .replace(/[^A-Za-z]/g, "")
-    .slice(0, 4)
-    .toUpperCase() || "VIP";
+  const maxSeats = guest.plusOneAllowed ? 10 : 1;
 
   guest.rsvp = {
     status,
-    guestCount: Math.max(1, Math.min(10, Number(guestCount) || 1)),
+    guestCount: Math.max(1, Math.min(maxSeats, Number(guestCount) || 1)),
     message: String(message).slice(0, 300),
     respondedAt: new Date().toISOString(),
     passCode:
       status === "accepted"
-        ? guest.rsvp?.passCode || `IC-${shortTag}-${String(Math.floor(10 + Math.random() * 90))}`
+        ? guest.rsvp?.passCode || makeUniquePassCode(guest)
         : null,
   };
 
@@ -738,36 +1042,53 @@ router.post("/public/invites/:token/rsvp", (req, res) => {
   return res.json({ success: true, rsvp: guest.rsvp });
 });
 
+router.post("/public/invites/:token/photos", async (req, res) => {
+  const tokenHash = hashToken(req.params.token);
+  const link = store.links.find((l) => l.tokenHash === tokenHash && l.status === "active");
+  if (!link) {
+    return res.status(404).json({ success: false, message: "Invitation link is invalid or revoked." });
+  }
+
+  const event = store.events.find((e) => e.id === link.eventId);
+  const guest = store.guests.find((g) => g.id === link.guestId);
+  if (!event || !guest || guest.status === "revoked") {
+    return res.status(404).json({ success: false, message: "Invitation not found." });
+  }
+  if (event.privateLockEnabled && !isCodeValidForGuest(event, guest, req.body?.verify)) {
+    return res.status(403).json({ success: false, message: "Please unlock this invitation first." });
+  }
+
+  try {
+    const saved = await storeImageDataUrl(req.body?.dataUrl, "wall", UPLOADS_DIR);
+    const photo = {
+      id: `pht-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`,
+      url: saved.url,
+      caption: String(req.body?.caption || "").trim().slice(0, 140),
+      guestName: guest.name.split(" ")[0],
+      createdAt: new Date().toISOString(),
+    };
+    event.photos = [photo, ...(event.photos || [])].slice(0, 60);
+    event.updatedAt = new Date().toISOString();
+    persistStore();
+    return res.status(201).json({ success: true, photo, photos: event.photos });
+  } catch (err) {
+    return res.status(err.statusCode || 400).json({ success: false, message: err.message });
+  }
+});
+
 // --- Media Uploads (Couple Photo / Crest) ---
-router.post("/uploads/image", (req, res) => {
-  const { dataUrl } = req.body || {};
-  if (!dataUrl || typeof dataUrl !== "string") {
-    return res.status(400).json({ success: false, message: "Image dataUrl is required." });
-  }
-
-  const match = dataUrl.match(/^data:image\/(png|jpeg|jpg|webp);base64,(.+)$/i);
-  if (!match) {
-    return res.status(400).json({
-      success: false,
-      message: "Only PNG, JPG, or WEBP images are supported.",
+router.post("/uploads/image", resolveUser, async (req, res) => {
+  try {
+    const saved = await storeImageDataUrl(req.body?.dataUrl, "couple", UPLOADS_DIR);
+    return res.status(201).json({
+      success: true,
+      url: saved.url,
+      filename: saved.filename,
+      provider: saved.provider,
     });
+  } catch (err) {
+    return res.status(err.statusCode || 400).json({ success: false, message: err.message });
   }
-
-  const ext = match[1].toLowerCase() === "jpeg" ? "jpg" : match[1].toLowerCase();
-  const buffer = Buffer.from(match[2], "base64");
-  if (buffer.length > 4.5 * 1024 * 1024) {
-    return res.status(413).json({ success: false, message: "Image must be under 4.5 MB." });
-  }
-
-  fs.mkdirSync(UPLOADS_DIR, { recursive: true });
-  const filename = `couple-${Date.now()}-${crypto.randomBytes(4).toString("hex")}.${ext}`;
-  fs.writeFileSync(path.join(UPLOADS_DIR, filename), buffer);
-
-  return res.status(201).json({
-    success: true,
-    url: `/uploads/${filename}`,
-    filename,
-  });
 });
 
 // --- Scannable QR Code SVG for VIP Guest Entry Passes ---

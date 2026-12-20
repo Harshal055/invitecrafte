@@ -4,9 +4,14 @@ import { fileURLToPath } from "url";
 import bcrypt from "bcryptjs";
 import { STARTER_TEMPLATES } from "../../../packages/design-engine/index.js";
 import { hashToken } from "../utils/tokens.js";
+import { dbConnected } from "../config/db.js";
+import { User } from "../models/User.js";
+import { Event } from "../models/Event.js";
+import { Guest } from "../models/Guest.js";
+import { InvitationLink } from "../models/InvitationLink.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = path.resolve(__dirname, "../../data");
+const DATA_DIR = process.env.DATA_DIR || path.resolve(__dirname, "../../data");
 const DB_FILE = path.join(DATA_DIR, "db.json");
 
 function createInitialSeed() {
@@ -121,6 +126,7 @@ function createInitialSeed() {
         name: "Priya Deshmukh",
         email: "priya@invitecraft.in",
         passwordHash: demoPasswordHash,
+        emailVerified: true,
         role: "user",
         subscription: { plan: "premium", expiresAt: null },
         createdAt: new Date().toISOString(),
@@ -133,7 +139,7 @@ function createInitialSeed() {
         ownerId: "user-demo-1",
         eventType: "wedding",
         title: "Rahul & Priya Wedding",
-        accessMode: "private", // "private" (invite-only phone lookup) | "public" (self-register)
+        accessMode: "private",
         privateLockEnabled: false,
         privatePin: "2027",
         hosts: { primaryName: "Rahul", secondaryName: "Priya" },
@@ -147,6 +153,7 @@ function createInitialSeed() {
         },
         templateId: seededWedding.id,
         designData: JSON.parse(JSON.stringify(seededWedding.designData)),
+        photos: [],
         status: "published",
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
@@ -171,6 +178,7 @@ function createInitialSeed() {
         },
         templateId: seededReception.id,
         designData: JSON.parse(JSON.stringify(seededReception.designData)),
+        photos: [],
         status: "draft",
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
@@ -181,14 +189,56 @@ function createInitialSeed() {
   };
 }
 
+function stripMongoFields(doc) {
+  const { _id, __v, ...rest } = doc;
+  return rest;
+}
+
+async function syncCollection(Model, items = []) {
+  const ids = items.map((item) => item.id).filter(Boolean);
+  await Model.deleteMany({ id: { $nin: ids } });
+  if (items.length > 0) {
+    await Model.bulkWrite(
+      items.map((item) => ({
+        updateOne: {
+          filter: { id: item.id },
+          update: { $set: stripMongoFields(item) },
+          upsert: true,
+        },
+      }))
+    );
+  }
+}
+
+async function syncStoreToMongo(data) {
+  if (!dbConnected) return;
+  try {
+    await Promise.all([
+      syncCollection(User, data.users),
+      syncCollection(Event, data.events),
+      syncCollection(Guest, data.guests),
+      syncCollection(InvitationLink, data.links),
+    ]);
+  } catch (err) {
+    console.error("[InviteCraft DB] MongoDB sync error:", err.message);
+  }
+}
+
 function loadStore() {
   try {
     if (fs.existsSync(DB_FILE)) {
       const parsed = JSON.parse(fs.readFileSync(DB_FILE, "utf8"));
       if (parsed && Array.isArray(parsed.events) && Array.isArray(parsed.guests)) {
-        // Backfill new accessMode / slug fields on existing saved events
         let migrated = false;
         for (const evt of parsed.events) {
+          if (!evt.ownerId) {
+            evt.ownerId = "user-demo-1";
+            migrated = true;
+          }
+          if (!Array.isArray(evt.photos)) {
+            evt.photos = [];
+            migrated = true;
+          }
           if (!evt.slug) {
             evt.slug =
               evt.id === "evt-rahul-priya"
@@ -213,7 +263,6 @@ function loadStore() {
             evt.privatePin = "2027";
             migrated = true;
           }
-          // Backfill audience tags & Private After-Party on seeded wedding
           if (evt.id === "evt-rahul-priya" && Array.isArray(evt.designData?.schedule)) {
             if (!evt.designData.schedule.some((s) => s.audience === "vip")) {
               evt.designData.schedule = evt.designData.schedule.map((s) => ({
@@ -230,7 +279,6 @@ function loadStore() {
             }
           }
         }
-        // Backfill guest group & check-in fields
         for (const g of parsed.guests) {
           if (!g.group) {
             g.group =
@@ -268,6 +316,33 @@ export function persistStore(data = store) {
   } catch (err) {
     console.error("[InviteCraft DB] Failed to persist db.json:", err.message);
   }
+  if (dbConnected) {
+    syncStoreToMongo(data);
+  }
 }
 
 export const store = loadStore();
+
+export async function hydrateFromMongoIfConnected() {
+  if (!dbConnected) return;
+  try {
+    const [users, events, guests, links] = await Promise.all([
+      User.find().lean(),
+      Event.find().lean(),
+      Guest.find().lean(),
+      InvitationLink.find().lean(),
+    ]);
+    if (users.length > 0 || events.length > 0) {
+      store.users = users.map(stripMongoFields);
+      store.events = events.map(stripMongoFields);
+      store.guests = guests.map(stripMongoFields);
+      store.links = links.map(stripMongoFields);
+      console.log(`[InviteCraft DB] Hydrated ${store.events.length} events from MongoDB.`);
+    } else {
+      await syncStoreToMongo(store);
+      console.log("[InviteCraft DB] Seeded empty MongoDB cluster with initial demo data.");
+    }
+  } catch (err) {
+    console.error("[InviteCraft DB] MongoDB hydration warning:", err.message);
+  }
+}

@@ -7,7 +7,7 @@
 ## 1. Product Vision & Visual Identity
 **InviteCraft** is an AI-powered digital invitation creation platform built as a real cross-platform product:
 - **Platforms:** PC / Responsive Web (`web/`, React + Vite + Tailwind CSS v4), Mobile Android & iOS (`mobile/`, React Native + Expo SDK 58), and ONE shared Backend (`backend/`, Node.js + Express + Mongoose / persistent JSON store).
-- **Visual Identity:** Luxury AI Studio aesthetic — Warm White (`#FAF8F5`), Midnight Royal Violet (`#1B1035` / `#4C1D95`), Champagne Gold (`#C6A15B` / `#F5D08A`), modern sans-serif UI (`Plus Jakarta Sans`), elegant serif invitations (`Cormorant Garamond` / `Playfair Display`).
+- **Visual Identity:** Peacock green (`#0B5D4E`) and marigold (`#F2A41F`) on clean paper (`#F6F8F6`), `Bricolage Grotesque` headings and `Figtree` UI text. Serif faces (`Cormorant Garamond` / `Playfair Display`) appear only on invitation cards and guest pages. Guest pages take their colours from the invitation theme (`web/src/utils/inviteTheme.js`). Web tokens live in `web/src/index.css`.
 - **Core Technical Principle:** One unified JSON invitation document schema (`packages/design-engine/index.js`) rendered natively by both PC Web and Mobile Expo so creators can start on Phone and finish on PC, and AI edits mutate structured JSON cleanly.
 
 ---
@@ -31,6 +31,8 @@ InviteCraft/
 
 ### A. Shared Backend (`backend/`)
 - **Storage:** Automatically persists to `backend/data/db.json` out-of-the-box; Mongoose models ready for MongoDB Atlas (`User.js`, `Event.js`, `Guest.js`, `InvitationLink.js` with SHA-256 hashed tokens) once `MONGODB_URI` is set in `backend/.env`.
+- **Storage locations:** set `DATA_DIR` and `UPLOADS_DIR` to move `db.json` and uploaded photos (useful for a persistent disk, or for testing without touching real data).
+- **Pass codes:** new guests get codes like `IC-AMIT-3F9A1C`, unique per event. Older codes such as `IC-AMIT-01` still work.
 - **Auth:** `POST /api/v1/auth/register`, `POST /api/v1/auth/login`, `GET /api/v1/users/me` (bcrypt + JWT; seeded demo account: `priya@invitecraft.in` / `demo1234`).
 - **Events & AI:** Full CRUD `/api/v1/events`, `POST /api/v1/ai/edit` (structured JSON restyling, theme changes, Marathi/Hindi translation, reveal style switches).
 - **Media & QR:** `POST /api/v1/uploads/image` (base64 PNG/JPG/WEBP upload served at `/uploads/*`), `GET /api/v1/public/qr.svg` (scannable VIP pass QR SVG).
@@ -43,7 +45,7 @@ InviteCraft/
   - **Venue Gate QR Check-In:** `POST /api/v1/events/:id/checkin` validates VIP pass codes / QR payloads and flags duplicate forwarded screenshots (`409 ALREADY_USED`).
 
 ### B. PC Web App (`web/`, Port `5173`, `host: true`)
-- `/` — Dark Royal AI Studio Landing Page with live interactive AI prompt-to-card morphing & guest name switcher.
+- `/` — Landing page with prompt-to-invitation and a sample card.
 - `/auth` — Real JWT Login / Signup.
 - `/dashboard` — Creator Studio with instant AI Quick-Create bar, live synced events, RSVP & venue arrival KPIs.
 - `/templates` — Category filter + Mode 1 AI Invitation Generator.
@@ -101,8 +103,10 @@ npx expo start --lan --port 8082
 
 ---
 
-## 5. Planned Next Features
-1. **Real Gemini AI Integration:** Wire `POST /api/v1/ai/generate` & `/api/v1/ai/edit` to Gemini API (`GEMINI_API_KEY`) for natural multi-language copy, custom schedules, and AI background art.
-2. **MongoDB Atlas + Per-User Auth Isolation:** Connect live `MONGODB_URI`, scope creator routes by `req.user.sub`, and move photo uploads to Cloudinary.
-3. **Live Event Photo Wall:** Let guests upload candid wedding/party photos from `/i/:token` into a shared couple album.
-4. **Rich WhatsApp Link Previews (Open Graph) & Production Deployment:** Deploy Web → Vercel, Backend → Render/Railway, add Razorpay/UPI checkout plans (`₹99 / ₹299 / ₹599`).
+## 5. Newly Completed Milestones
+1. **Gemini AI Integration + Enhanced Rule Fallback (`backend/src/services/aiService.js`):** `POST /api/v1/ai/generate`, `POST /api/v1/ai/edit`, and `POST /api/v1/events` call Gemini 2.5 Flash REST (`GEMINI_API_KEY`) with strict JSON schema validation (preserving `{{guest_name}}`), falling back automatically to the local rule engine (supporting Marathi, Hindi, Gujarati, Tamil, music presets, and couple name extraction).
+2. **Per-User JWT Auth Isolation + MongoDB Write-Through Sync:** Creator endpoints scope events, guests, and gate check-ins by `ownerId === req.user.sub` (`resolveUser` middleware; set `STRICT_AUTH=true` in `backend/.env` to disable unauthenticated demo mode). When `MONGODB_URI` is set, `dataService.js` hydrates from and syncs changes directly to MongoDB collections alongside `db.json`. Mobile `AuthScreen` is also wired to real JWT login/signup.
+3. **Live Celebration Photo Wall (`/i/:token` & Host Moderation):** Guests can upload candid celebration photos (auto-compressed client-side to 1280px JPEG) and browse a lightbox gallery on `/i/:token`, while hosts can moderate/delete photos from `/events/:id/share`.
+4. **Privacy-Safe WhatsApp Open Graph Previews & Single-Server Prod Mode:** Both Vite dev (`:5173`) and Express prod (`:8081` serving `web/dist` + `/s/i/:token` & `/s/e/:slug`) inject dynamic `<meta property="og:*">` tags per guest/event while keeping venue addresses hidden on private/locked invites.
+5. **Plans & Razorpay / Sandbox UPI Checkout (`/pricing` + Mobile Profile):** `GET /api/v1/billing/plans`, `POST /api/v1/billing/create-order`, and `POST /api/v1/billing/verify` support `₹99 / ₹299 / ₹599` upgrades via live Razorpay HMAC-SHA256 orders (`RAZORPAY_KEY_ID` + `RAZORPAY_KEY_SECRET`) or instant Sandbox UPI checkout in dev, unlocking Premium templates across Web & Mobile.
+6. **Full Mobile Parity & Cloud Deployment (`Dockerfile` + `render.yaml`):** Mobile now includes an Event Switcher, Guest Tier picker, Photo Wall moderation, Schedule + Audience editor, Reveal Music picker, and Plan upgrades; `mediaService.js` auto-uploads to ImageKit when `IMAGEKIT_URL_ENDPOINT`, `IMAGEKIT_PUBLIC_KEY` and `IMAGEKIT_PRIVATE_KEY` are set; and `Dockerfile` + `render.yaml` deploy Web + API on a single port.

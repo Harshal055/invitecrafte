@@ -1,5 +1,6 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
+  ActivityIndicator,
   View,
   Text,
   ScrollView,
@@ -14,12 +15,34 @@ import MobileInvitationCard from "../../src/components/MobileInvitationCard";
 
 export default function MobilePreviewScreen() {
   const { id } = useLocalSearchParams();
-  const events = useMobileStore((s) => s.events);
-  const event = events.find((e) => e.id === id) || events[0];
+  const { events, syncStatus, syncFromServer } = useMobileStore();
+  const event = events.find((e) => e.id === id);
   const [guestName, setGuestName] = useState("Amit");
   const [rsvp, setRsvp] = useState("accepted");
 
-  if (!event) return null;
+  // Opened directly: load the saved version first, so edits never start from the built-in sample
+  useEffect(() => {
+    if (syncStatus === "idle") syncFromServer();
+  }, [syncStatus, syncFromServer]);
+
+  if (syncStatus === "idle") {
+    return (
+      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: "#F6F8F6" }}>
+        <ActivityIndicator color="#0B5D4E" />
+      </View>
+    );
+  }
+
+  if (!event) {
+    return (
+      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24, backgroundColor: "#F6F8F6" }}>
+        <Text style={{ fontSize: 20, fontWeight: "700", color: "#13201C" }}>Invitation not found</Text>
+        <Text style={{ marginTop: 6, fontSize: 14, color: "#55645D", textAlign: "center" }}>
+          It may have been deleted, or it belongs to another account.
+        </Text>
+      </View>
+    );
+  }
 
   return (
     <ScrollView style={styles.page} contentContainerStyle={{ padding: 18, paddingBottom: 40 }}>
@@ -30,7 +53,7 @@ export default function MobilePreviewScreen() {
             onPress={() => setGuestName(name)}
             style={[
               styles.pill,
-              guestName === name && { backgroundColor: "#4C1D95" },
+              guestName === name && { backgroundColor: "#0B5D4E" },
             ]}
           >
             <Text style={[styles.pillText, guestName === name && { color: "#FFFFFF" }]}>
@@ -59,12 +82,12 @@ export default function MobilePreviewScreen() {
               onPress={() => setRsvp(status)}
               style={[
                 styles.rsvpBtn,
-                rsvp === status && { backgroundColor: "#4C1D95", borderColor: "#4C1D95" },
+                rsvp === status && { backgroundColor: "#0B5D4E", borderColor: "#0B5D4E" },
               ]}
             >
               <Text
                 style={{
-                  color: rsvp === status ? "#FFFFFF" : "#1E1B2E",
+                  color: rsvp === status ? "#FFFFFF" : "#13201C",
                   fontWeight: "700",
                   textTransform: "capitalize",
                   fontSize: 12,
@@ -81,21 +104,21 @@ export default function MobilePreviewScreen() {
 }
 
 const styles = StyleSheet.create({
-  page: { flex: 1, backgroundColor: "#FAF8F5" },
+  page: { flex: 1, backgroundColor: "#F6F8F6" },
   pill: {
     paddingHorizontal: 14,
     paddingVertical: 7,
     borderRadius: 999,
-    backgroundColor: "#F3EFE8",
+    backgroundColor: "#EBEFEC",
   },
-  pillText: { fontSize: 12, fontWeight: "700", color: "#1E1B2E" },
+  pillText: { fontSize: 12, fontWeight: "700", color: "#13201C" },
   mapsBtn: {
     marginTop: 18,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
-    backgroundColor: "#4C1D95",
+    backgroundColor: "#0B5D4E",
     paddingVertical: 14,
     borderRadius: 16,
   },
@@ -106,16 +129,16 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     padding: 18,
     borderWidth: 1,
-    borderColor: "#E6DFD3",
+    borderColor: "#D9E0DB",
   },
-  rsvpTitle: { fontFamily: "serif", fontSize: 24, fontWeight: "700", color: "#1E1B2E" },
+  rsvpTitle: { fontSize: 24, fontWeight: "700", color: "#13201C" },
   rsvpBtn: {
     flex: 1,
     alignItems: "center",
     paddingVertical: 11,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: "#E6DFD3",
-    backgroundColor: "#FAF8F5",
+    borderColor: "#D9E0DB",
+    backgroundColor: "#F6F8F6",
   },
 });

@@ -1,13 +1,16 @@
 import React from "react";
 import { Tabs } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Home, Sparkles, Users, User } from "lucide-react-native";
 
 export default function TabsLayout() {
+  const insets = useSafeAreaInsets();
+
   return (
     <Tabs
       screenOptions={{
-        tabBarActiveTintColor: "#4C1D95",
-        tabBarInactiveTintColor: "#8A829D",
+        tabBarActiveTintColor: "#0B5D4E",
+        tabBarInactiveTintColor: "#6B7A73",
         tabBarLabelStyle: {
           fontSize: 11,
           fontWeight: "700",
@@ -15,41 +18,40 @@ export default function TabsLayout() {
         },
         tabBarStyle: {
           backgroundColor: "#FFFFFF",
-          borderTopColor: "#EDE7DC",
+          borderTopColor: "#D9E0DB",
           borderTopWidth: 1,
-          height: 68,
-          paddingBottom: 10,
+          height: 76 + insets.bottom,
+          paddingBottom: 10 + insets.bottom,
           paddingTop: 8,
-          shadowColor: "#1E1B2E",
+          shadowColor: "#13201C",
           shadowOpacity: 0.08,
           shadowRadius: 16,
           shadowOffset: { width: 0, height: -4 },
           elevation: 10,
         },
-        headerStyle: { backgroundColor: "#FAF8F5" },
+        headerStyle: { backgroundColor: "#F6F8F6" },
         headerTitleStyle: {
-          fontFamily: "serif",
           fontWeight: "700",
           fontSize: 22,
-          color: "#1E1B2E",
+          color: "#13201C",
         },
-        headerTintColor: "#1E1B2E",
+        headerTintColor: "#13201C",
         headerShadowVisible: false,
       }}
     >
       <Tabs.Screen
         name="index"
         options={{
-          title: "Studio",
-          headerTitle: "InviteCraft AI",
+          title: "Events",
+          headerTitle: "InviteCraft",
           tabBarIcon: ({ color, size }) => <Home color={color} size={size - 1} />,
         }}
       />
       <Tabs.Screen
         name="templates"
         options={{
-          title: "AI Create",
-          headerTitle: "AI Studio & Templates",
+          title: "Templates",
+          headerTitle: "Templates",
           tabBarIcon: ({ color, size }) => <Sparkles color={color} size={size - 1} />,
         }}
       />
@@ -57,7 +59,7 @@ export default function TabsLayout() {
         name="guests"
         options={{
           title: "Guests",
-          headerTitle: "Guests & Gate Check-In",
+          headerTitle: "Guests and check-in",
           tabBarIcon: ({ color, size }) => <Users color={color} size={size - 1} />,
         }}
       />
@@ -65,7 +67,7 @@ export default function TabsLayout() {
         name="profile"
         options={{
           title: "Profile",
-          headerTitle: "Account & Plan",
+          headerTitle: "Account and plan",
           tabBarIcon: ({ color, size }) => <User color={color} size={size - 1} />,
         }}
       />

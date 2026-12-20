@@ -6,6 +6,7 @@ import {
 import { inviteApi } from "../services/api";
 
 const saveTimers = new Map();
+const pendingMeta = new Map();
 
 function randomToken() {
   const chars = "abcdef0123456789";
@@ -31,11 +32,12 @@ function getSavedUser() {
 
 export const useInviteStore = create((set, get) => ({
   user: getSavedUser(),
-  isAuthenticated: true,
+  isAuthenticated: Boolean(localStorage.getItem("invitecraft_token")),
   templates: STARTER_TEMPLATES,
   events: [],
   guests: [],
   loading: false,
+  hasLoaded: false,
   syncStatus: "idle", // "idle" | "saving" | "synced" | "offline"
   error: null,
 
@@ -47,6 +49,7 @@ export const useInviteStore = create((set, get) => ({
         events: data.events || [],
         guests: data.guests || [],
         loading: false,
+        hasLoaded: true,
         syncStatus: "synced",
       });
     } catch (err) {
@@ -78,9 +81,38 @@ export const useInviteStore = create((set, get) => ({
     return data.user;
   },
 
+  // Signs in with the token returned after a password reset
+  applyAuthResult: async ({ token, user }) => {
+    const mergedUser = { ...user, plan: user.subscription?.plan || "Free" };
+    localStorage.setItem("invitecraft_token", token);
+    localStorage.setItem("invitecraft_user", JSON.stringify(mergedUser));
+    set({ user: mergedUser, isAuthenticated: true });
+    await get().syncFromServer();
+    return mergedUser;
+  },
+
+  // Updates the saved user after the email is confirmed, if it's the same account
+  markEmailVerified: (verifiedUser) => {
+    const current = get().user;
+    if (!get().isAuthenticated || !verifiedUser || current?.id !== verifiedUser.id) return;
+    const mergedUser = { ...current, emailVerified: true };
+    localStorage.setItem("invitecraft_user", JSON.stringify(mergedUser));
+    set({ user: mergedUser });
+  },
+
   logout: () => {
     localStorage.removeItem("invitecraft_token");
-    set({ isAuthenticated: false });
+    localStorage.removeItem("invitecraft_user");
+    set({
+      isAuthenticated: false,
+      user: {
+        id: "user-demo-1",
+        name: "Priya Deshmukh",
+        email: "priya@invitecraft.in",
+        plan: "Premium",
+      },
+    });
+    get().syncFromServer();
   },
 
   createEventFromTemplate: async (templateId, customPrompt = "") => {
@@ -150,11 +182,17 @@ export const useInviteStore = create((set, get) => ({
       eventId,
       setTimeout(async () => {
         try {
-          await inviteApi.updateEvent(eventId, {
+          const { event: saved } = await inviteApi.updateEvent(eventId, {
             designData: updatedEvent.designData,
             venue: updatedEvent.venue,
           });
-          set({ syncStatus: "synced" });
+          // The server works out the countdown date from the card's date text
+          set((state) => ({
+            syncStatus: "synced",
+            events: state.events.map((e) =>
+              e.id === eventId ? { ...e, eventDate: saved.eventDate } : e
+            ),
+          }));
         } catch {
           set({ syncStatus: "offline" });
         }
@@ -162,24 +200,37 @@ export const useInviteStore = create((set, get) => ({
     );
   },
 
-  updateEventMeta: async (eventId, meta) => {
+  updateEventMeta: (eventId, meta) => {
     set((state) => ({
       syncStatus: "saving",
       events: state.events.map((evt) =>
         evt.id === eventId ? { ...evt, ...meta, updatedAt: new Date().toISOString() } : evt
       ),
     }));
-    try {
-      await inviteApi.updateEvent(eventId, meta);
-      set({ syncStatus: "synced" });
-    } catch {
-      set({ syncStatus: "offline" });
-    }
+    // Batch quick edits (typing a title or PIN) so saves can't arrive out of order
+    const key = `meta:${eventId}`;
+    const pending = { ...pendingMeta.get(key), ...meta };
+    pendingMeta.set(key, pending);
+    clearTimeout(saveTimers.get(key));
+    saveTimers.set(
+      key,
+      setTimeout(async () => {
+        pendingMeta.delete(key);
+        try {
+          await inviteApi.updateEvent(eventId, pending);
+          set({ syncStatus: "synced" });
+        } catch {
+          set({ syncStatus: "offline" });
+        }
+      }, 300)
+    );
   },
 
   applyAiPromptToEvent: async (eventId, prompt) => {
     const evt = get().events.find((e) => e.id === eventId);
     if (!evt) return;
+    // The AI edit includes any unsaved typing, so a late autosave must not undo it
+    clearTimeout(saveTimers.get(eventId));
     set({ syncStatus: "saving" });
     try {
       const data = await inviteApi.aiEdit({
@@ -291,5 +342,36 @@ export const useInviteStore = create((set, get) => ({
         guests: state.guests.map((g) => (g.id === guestId ? data.guest : g)),
       }));
     } catch {}
+  },
+
+  deleteEventPhoto: async (eventId, photoId) => {
+    set((state) => ({
+      events: state.events.map((evt) =>
+        evt.id === eventId
+          ? { ...evt, photos: (evt.photos || []).filter((p) => p.id !== photoId) }
+          : evt
+      ),
+    }));
+    try {
+      await inviteApi.deleteEventPhoto(eventId, photoId);
+    } catch {}
+  },
+
+  deleteEvent: async (eventId) => {
+    set((state) => ({
+      events: state.events.filter((e) => e.id !== eventId),
+      guests: state.guests.filter((g) => g.eventId !== eventId),
+    }));
+    try {
+      await inviteApi.deleteEvent(eventId);
+    } catch {}
+  },
+
+  applySubscriptionResult: ({ user, token }) => {
+    const planLabel = user?.subscription?.plan || "free";
+    if (token) localStorage.setItem("invitecraft_token", token);
+    const mergedUser = { ...user, plan: planLabel };
+    localStorage.setItem("invitecraft_user", JSON.stringify(mergedUser));
+    set({ user: mergedUser, isAuthenticated: true });
   },
 }));

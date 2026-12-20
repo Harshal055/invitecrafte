@@ -43,8 +43,8 @@ export const PHOTO_SHAPES = [
 ];
 
 export const GUEST_GROUPS = [
-  { id: "vip", label: "VIP (All + Private Party)" },
-  { id: "family", label: "Close Family" },
+  { id: "vip", label: "VIP" },
+  { id: "family", label: "Family" },
   { id: "friends", label: "Friends" },
   { id: "general", label: "General" },
 ];
@@ -370,11 +370,24 @@ export function applyAiDesignInstruction(designData, prompt = "") {
   if (p.includes("envelope") || p.includes("wax")) next.revealStyle = "envelope";
   if (p.includes("bloom") || p.includes("sparkle")) next.revealStyle = "bloom";
 
+  if (p.includes("harp")) next.musicStyle = "soft-harp";
+  else if (p.includes("chime") || p.includes("temple")) next.musicStyle = "royal-chimes";
+  else if (p.includes("festive") || p.includes("shimmer")) next.musicStyle = "celebration";
+  else if (p.includes("silent") || p.includes("mute") || p.includes("no music")) next.musicStyle = "none";
+
   if (p.includes("serif") || p.includes("elegant")) {
     next.fontId = "cormorant";
   }
   if (p.includes("editorial") || p.includes("playfair")) {
     next.fontId = "playfair";
+  }
+
+  // Extract "NameA & NameB" or "for NameA and NameB" when specified in prompt
+  const coupleMatch = String(prompt).match(
+    /\b(?:for\s+)?([A-Z][a-z]{1,18})\s*(?:&|and|weds)\s*([A-Z][a-z]{1,18})\b/
+  );
+  if (coupleMatch) {
+    next.fields.headline = `${coupleMatch[1]} & ${coupleMatch[2]}`;
   }
 
   if (p.includes("marathi")) {
@@ -385,9 +398,52 @@ export function applyAiDesignInstruction(designData, prompt = "") {
     next.fields.eyebrow = "शुभ विवाह निमंत्रण";
     next.fields.greeting = "प्रिय {{guest_name}},";
     next.fields.subtitle = "हमारे शुभ विवाह समारोह में आपकी स्नेहमयी उपस्थिति सादर प्रार्थनीय है";
+  } else if (p.includes("gujarati")) {
+    next.fields.eyebrow = "સ્નેહભર્યું આમંત્રણ";
+    next.fields.greeting = "પ્રિય {{guest_name}},";
+    next.fields.subtitle = "અમારા શુભ લગ્ન પ્રસંગે આપની સ્નેહભરી ઉપસ્થિતિ પ્રાર્થનીય છે";
+  } else if (p.includes("tamil")) {
+    next.fields.eyebrow = "அன்பான அழைப்பு";
+    next.fields.greeting = "அன்புள்ள {{guest_name}},";
+    next.fields.subtitle = "எங்கள் திருமண விழாவில் கலந்து கொண்டு சிறப்பிக்குமாறு அன்புடன் அழைக்கிறோம்";
   }
 
   return next;
+}
+
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/**
+ * Turns the free-text date and time printed on the card ("15 February 2027",
+ * "7:00 PM onwards") into an ISO timestamp in IST, so the countdown and calendar
+ * link always match the card. Returns null when the date can't be understood.
+ */
+export function parseEventDate(dateLabel = "", timeLabel = "") {
+  const text = String(dateLabel).toLowerCase();
+  const dayFirst = text.match(/\b(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]{3,9})\.?,?\s+(\d{4})\b/);
+  const monthFirst = text.match(/\b([a-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b/);
+  const parts = dayFirst
+    ? { day: dayFirst[1], month: dayFirst[2], year: dayFirst[3] }
+    : monthFirst
+    ? { day: monthFirst[2], month: monthFirst[1], year: monthFirst[3] }
+    : null;
+  if (!parts) return null;
+
+  const month = MONTHS.indexOf(parts.month.slice(0, 3)) + 1;
+  const day = Number(parts.day);
+  const year = Number(parts.year);
+  if (!month || day < 1 || day > new Date(Date.UTC(year, month, 0)).getUTCDate()) return null;
+
+  let hours = 19;
+  let minutes = 0;
+  const time = String(timeLabel).match(/(\d{1,2})(?:[:.](\d{2}))?\s*([ap])\.?m/i);
+  if (time && Number(time[1]) >= 1 && Number(time[1]) <= 12 && Number(time[2] || 0) < 60) {
+    hours = (Number(time[1]) % 12) + (time[3].toLowerCase() === "p" ? 12 : 0);
+    minutes = Number(time[2] || 0);
+  }
+
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${year}-${pad(month)}-${pad(day)}T${pad(hours)}:${pad(minutes)}:00+05:30`;
 }
 
 export function buildWhatsAppShareUrl({ guestName, hostTitle, inviteUrl, phone = "" }) {
@@ -401,7 +457,9 @@ export function buildWhatsAppShareUrl({ guestName, hostTitle, inviteUrl, phone =
     "We would love to celebrate with you.",
   ].join("\n");
 
-  const cleanPhone = String(phone).replace(/[^\d]/g, "");
+  // wa.me needs a country code; treat bare 10-digit numbers as Indian mobiles
+  const digits = String(phone).replace(/[^\d]/g, "").replace(/^0+/, "");
+  const cleanPhone = digits.length === 10 ? `91${digits}` : digits;
   const base = cleanPhone ? `https://wa.me/${cleanPhone}` : "https://wa.me/";
   return `${base}?text=${encodeURIComponent(message)}`;
 }

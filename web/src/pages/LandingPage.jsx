@@ -1,303 +1,185 @@
 import React, { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import { motion } from "framer-motion";
-import {
-  Sparkles,
-  Wand2,
-  Users,
-  ShieldCheck,
-  MessageCircle,
-  CheckCircle2,
-  ArrowRight,
-  ExternalLink,
-  ScanLine,
-} from "lucide-react";
+import { Link } from "react-router-dom";
+import { ArrowRight, Check, CheckCheck } from "lucide-react";
 import InvitationCard from "../components/InvitationCard";
-import { STARTER_TEMPLATES, applyAiDesignInstruction } from "@design-engine/index.js";
-import { useInviteStore } from "../store/useInviteStore";
+import PromptForm from "../components/PromptForm";
+import { Logo } from "../components/Navbar";
+import { DESIGN_THEMES, STARTER_TEMPLATES, applyAiDesignInstruction } from "@design-engine/index.js";
+import { SUBSCRIPTION_PLANS } from "@shared-types/index.js";
 
-const SAMPLE_GUESTS = ["Amit", "Sneha", "Rohit", "Anjali"];
-const LIVE_AI_CHIPS = [
-  "Royal Cream & Gold",
-  "Midnight Violet Sangeet",
-  "Translate to Marathi",
-  "Blush Rose Floral",
-  "Emerald Heritage",
+const LANGUAGES = ["English", "Marathi", "Hindi", "Gujarati", "Tamil"];
+
+const SAMPLE_REPLIES = [
+  { name: "Amit Kulkarni", reply: "Coming, 2 seats", tone: "text-success" },
+  { name: "Rohit Patil", reply: "Maybe", tone: "text-accent-ink" },
+  { name: "Sneha Joshi", reply: "Opened, no reply yet", tone: "text-muted" },
 ];
 
 export default function LandingPage() {
-  const navigate = useNavigate();
-  const createEventFromTemplate = useInviteStore((s) => s.createEventFromTemplate);
+  const [guestName, setGuestName] = useState("Amit");
+  const [themeId, setThemeId] = useState("emerald-heritage");
+  const [language, setLanguage] = useState("English");
 
-  const [previewGuest, setPreviewGuest] = useState("Amit");
-  const [liveDesign, setLiveDesign] = useState(() =>
-    JSON.parse(JSON.stringify(STARTER_TEMPLATES[0].designData))
-  );
-  const [promptInput, setPromptInput] = useState("");
-  const [activeChip, setActiveChip] = useState("Royal Cream & Gold");
-
-  function applyLiveDemo(text) {
-    setActiveChip(text);
-    setLiveDesign((prev) => applyAiDesignInstruction(prev, text));
-  }
-
-  async function handlePromptLaunch(e) {
-    e.preventDefault();
-    if (!promptInput.trim()) return;
-    const evt = await createEventFromTemplate("tpl-royal-wedding", promptInput);
-    navigate(`/editor/${evt.id}`);
-  }
-
-  const features = [
-    {
-      icon: Wand2,
-      title: "AI Design Studio",
-      desc: "Prompt themes, regional languages (Marathi, Hindi, English), and animated reveals — every layer stays 100% editable.",
-    },
-    {
-      icon: ShieldCheck,
-      title: "Private & Public Links",
-      desc: "Share 1-to-1 SHA-256 tokens or a single Phone-Lookup link where uninvited numbers stay blocked and private parties stay hidden.",
-    },
-    {
-      icon: MessageCircle,
-      title: "WhatsApp Send Queue",
-      desc: "Step through your guest list with prefilled personalized WhatsApp invites, smart follow-up filters, and live view counts.",
-    },
-    {
-      icon: ScanLine,
-      title: "Animated Reveal & Gate QR",
-      desc: "Wax-Seal Envelope & Velvet Curtain reveals with music, Google Maps, Add to Calendar, and duplicate-blocking VIP QR passes.",
-    },
-  ];
-
-  const tiers = [
-    { name: "Free", price: "₹0", note: "Perfect to try", items: ["Curated templates", "Up to 25 personalized links", "Live RSVP & Animated Reveal"] },
-    { name: "Basic", price: "₹99", note: "Birthdays & dinners", items: ["All standard templates", "100 personalized links", "HD 1080×1512 PNG Export"] },
-    { name: "Premium", price: "₹299", note: "Most popular", highlight: true, items: ["AI Studio & Multi-language", "Private/Public Phone Gate", "VIP QR Check-In Scanner"] },
-    { name: "Wedding Pack", price: "₹599", note: "Multi-event suites", items: ["Per-guest VIP sub-events", "Unlimited WhatsApp queue", "No branding & priority support"] },
-  ];
+  const base = STARTER_TEMPLATES[0].designData;
+  const design = {
+    ...(language === "English" ? base : applyAiDesignInstruction(base, language)),
+    themeId,
+  };
 
   return (
-    <div className="min-h-screen bg-[#FAF8F5]">
-      {/* Dark Royal AI Studio Hero */}
-      <section className="relative overflow-hidden bg-[#160D2B] text-[#FAF8F5]">
-        <div className="pointer-events-none absolute -top-24 right-10 h-[440px] w-[440px] rounded-full bg-[#6D28D9]/30 blur-3xl" />
-        <div className="pointer-events-none absolute -bottom-24 left-0 h-96 w-96 rounded-full bg-[#C6A15B]/20 blur-3xl" />
+    <div>
+      <section className="mx-auto grid max-w-7xl gap-10 px-4 py-10 sm:px-6 lg:grid-cols-2 lg:gap-16 lg:px-8 lg:py-16">
+        <div className="flex flex-col justify-center">
+          <h1 className="text-balance font-display text-4xl font-bold leading-[1.05] tracking-tight sm:text-6xl">
+            One celebration. An invitation for every guest by name.
+          </h1>
+          <p className="mt-5 max-w-lg text-lg leading-relaxed text-muted">
+            Design your card, send each guest their own link on WhatsApp, and see who is coming.
+          </p>
+          <PromptForm
+            className="mt-8 max-w-xl"
+            suggestions={["Royal Marathi wedding", "Blush floral engagement", "Minimal birthday"]}
+          />
+          <p className="mt-8 text-sm text-muted">
+            Want to see it as a guest first?{" "}
+            <Link to="/i/amit7f82a9c1d5e84b" className="font-semibold text-brand underline underline-offset-4">
+              Open a sample invitation
+            </Link>
+          </p>
+        </div>
 
-        <div className="mx-auto grid max-w-7xl items-center gap-12 px-4 py-14 sm:px-6 lg:grid-cols-12 lg:px-8 lg:py-20">
-          <div className="lg:col-span-7 space-y-6">
-            <div className="inline-flex items-center gap-2 rounded-full border border-[#F5D08A]/35 bg-white/10 px-4 py-1.5 text-xs font-bold tracking-wide text-[#F5D08A] backdrop-blur-md">
-              <Sparkles className="h-3.5 w-3.5" />
-              InviteCraft AI Studio · Mobile (Expo) + PC Web
-            </div>
-
-            <h1 className="font-invite-serif text-5xl font-bold leading-[1.06] tracking-tight sm:text-6xl">
-              Craft invitations with AI.{" "}
-              <span className="text-[#F5D08A] italic">Personalize for every guest.</span>
-            </h1>
-
-            <p className="max-w-xl text-sm leading-relaxed text-white/75 sm:text-base">
-              Generate luxury digital invitations from a prompt, unlock animated Wax-Seal Envelope & Curtain reveals on WhatsApp, protect private parties by phone number, and check in VIP QR passes at the gate.
-            </p>
-
-            {/* Interactive AI Prompt Box right in Hero */}
-            <form
-              onSubmit={handlePromptLaunch}
-              className="flex flex-col gap-2.5 rounded-2xl border border-[#F5D08A]/30 bg-white/10 p-2 backdrop-blur-md sm:flex-row max-w-xl"
-            >
+        <div className="rounded-2xl bg-night p-5 text-white sm:p-8">
+          <div className="mx-auto max-w-sm">
+            <InvitationCard designData={design} guestName={guestName.trim() || "Guest"} />
+          </div>
+          <div className="mx-auto mt-6 grid max-w-sm grid-cols-2 gap-4">
+            <label className="text-sm">
+              <span className="mb-1.5 block text-white/75">Guest name</span>
               <input
                 type="text"
-                value={promptInput}
-                onChange={(e) => setPromptInput(e.target.value)}
-                placeholder='Ask AI: "Royal Marathi wedding in midnight gold with curtain reveal..."'
-                className="flex-1 bg-transparent px-3.5 py-2.5 text-sm text-white placeholder:text-white/55 outline-none"
+                maxLength={20}
+                value={guestName}
+                onChange={(e) => setGuestName(e.target.value)}
+                className="w-full rounded-lg border border-white/25 bg-white/10 px-3 py-2 text-white outline-none focus:border-accent"
               />
-              <button
-                type="submit"
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#C6A15B] px-5 py-2.5 text-xs font-extrabold text-[#1E1B2E] shadow-md transition hover:bg-[#d8b46e] cursor-pointer"
+            </label>
+            <label className="text-sm">
+              <span className="mb-1.5 block text-white/75">Language</span>
+              <select
+                value={language}
+                onChange={(e) => setLanguage(e.target.value)}
+                className="w-full rounded-lg border border-white/25 bg-night px-3 py-2 text-white outline-none focus:border-accent"
               >
-                <Wand2 className="h-4 w-4" />
-                Generate with AI
-              </button>
-            </form>
-
-            {/* Interactive Live Morph Demo Controls */}
-            <div className="rounded-2xl border border-white/15 bg-white/5 p-4 max-w-xl space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-[11px] font-bold uppercase tracking-widest text-[#F5D08A]">
-                  Try AI Styling Live on the Card →
-                </p>
-                <div className="flex items-center gap-1.5">
-                  {SAMPLE_GUESTS.map((name) => (
-                    <button
-                      key={name}
-                      type="button"
-                      onClick={() => setPreviewGuest(name)}
-                      className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
-                        previewGuest === name
-                          ? "bg-[#C6A15B] text-[#1E1B2E]"
-                          : "bg-white/10 text-white/80 hover:bg-white/20"
-                      }`}
-                    >
-                      {name}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex flex-wrap gap-1.5">
-                {LIVE_AI_CHIPS.map((chip) => (
+                {LANGUAGES.map((l) => (
+                  <option key={l}>{l}</option>
+                ))}
+              </select>
+            </label>
+            <div className="col-span-2 flex items-center justify-between gap-3 text-sm">
+              <span className="text-white/75">Colours</span>
+              <div className="flex gap-2.5">
+                {Object.values(DESIGN_THEMES).map((t) => (
                   <button
-                    key={chip}
+                    key={t.id}
                     type="button"
-                    onClick={() => applyLiveDemo(chip)}
-                    className={`rounded-full px-3 py-1.5 text-[11px] font-semibold transition cursor-pointer ${
-                      activeChip === chip
-                        ? "bg-white text-[#1E1B2E]"
-                        : "border border-white/15 bg-white/5 text-white/85 hover:border-[#F5D08A]/60"
+                    aria-label={t.name}
+                    title={t.name}
+                    aria-pressed={themeId === t.id}
+                    onClick={() => setThemeId(t.id)}
+                    className={`h-8 w-8 cursor-pointer rounded-full border-2 ring-offset-2 ring-offset-night ${
+                      themeId === t.id ? "ring-2 ring-accent" : ""
                     }`}
-                  >
-                    ✨ {chip}
-                  </button>
+                    style={{ backgroundColor: t.background, borderColor: t.accentColor }}
+                  />
                 ))}
               </div>
             </div>
-
-            <div className="flex flex-wrap items-center gap-3 pt-1">
-              <Link
-                to="/dashboard"
-                className="inline-flex items-center gap-2 rounded-xl bg-white px-5 py-3 text-xs font-extrabold text-[#1E1B2E] shadow-md transition hover:bg-[#FAF8F5]"
-              >
-                Open Creator Studio
-                <ArrowRight className="h-4 w-4" />
-              </Link>
-              <Link
-                to="/i/amit7f82a9c1d5e84b"
-                className="inline-flex items-center gap-2 rounded-xl border border-[#F5D08A]/40 bg-white/10 px-4 py-3 text-xs font-bold text-[#F5D08A] transition hover:bg-white/15"
-              >
-                Preview Animated Guest Reveal
-                <ExternalLink className="h-3.5 w-3.5" />
-              </Link>
-              <Link
-                to="/e/rahul-priya"
-                className="inline-flex items-center gap-2 rounded-xl border border-white/20 px-4 py-3 text-xs font-semibold text-white/85 transition hover:bg-white/10"
-              >
-                Try Private Phone Gate
-              </Link>
-            </div>
-          </div>
-
-          <div className="lg:col-span-5 flex justify-center">
-            <motion.div
-              key={`${liveDesign.themeId}-${liveDesign.fields.eyebrow}`}
-              initial={{ opacity: 0.75, scale: 0.97 }}
-              animate={{ opacity: 1, scale: 1 }}
-              transition={{ duration: 0.35 }}
-              className="w-full max-w-sm"
-            >
-              <InvitationCard designData={liveDesign} guestName={previewGuest} />
-            </motion.div>
           </div>
         </div>
       </section>
 
-      {/* Feature Pillars */}
-      <section className="mx-auto max-w-7xl px-4 py-20 sm:px-6 lg:px-8">
-        <div className="text-center max-w-2xl mx-auto">
-          <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#A6823F]">
-            Complete End-to-End Platform
-          </p>
-          <h2 className="mt-2 font-invite-serif text-4xl font-bold text-[#1E1B2E]">
-            From AI creation to venue gate QR check-in
+      <section className="border-y border-line bg-surface">
+        <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
+          <h2 className="max-w-2xl font-display text-3xl font-bold tracking-tight sm:text-4xl">
+            From the first message to the venue gate
           </h2>
-        </div>
-
-        <div className="mt-12 grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
-          {features.map(({ icon: Icon, title, desc }) => (
-            <div
-              key={title}
-              className="rounded-3xl border border-[#E6DFD3] bg-white p-6 shadow-xs transition hover:-translate-y-1 hover:shadow-lg"
-            >
-              <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#1B1035] text-[#F5D08A]">
-                <Icon className="h-5 w-5" />
+          <div className="mt-10 grid gap-10 lg:grid-cols-3">
+            <div>
+              <div className="flex h-44 flex-col justify-end rounded-xl bg-sunken p-4">
+                <div className="ml-auto max-w-[92%] rounded-xl rounded-br-sm bg-[#D9FDD3] p-3 text-sm leading-snug text-[#13201C]">
+                  Dear Amit, Rahul &amp; Priya warmly invite you to celebrate with us!
+                  <span className="mt-1 flex items-center justify-between gap-2 text-[#0B5D4E]">
+                    <span className="truncate underline">invitecraft.in/i/amit7f82…</span>
+                    <CheckCheck className="h-4 w-4 shrink-0" />
+                  </span>
+                </div>
               </div>
-              <h3 className="mt-4 text-base font-bold text-[#1E1B2E]">{title}</h3>
-              <p className="mt-2 text-xs leading-relaxed text-[#645E78]">{desc}</p>
+              <h3 className="mt-4 text-lg font-semibold">Send a personal link</h3>
+              <p className="mt-1 leading-relaxed text-muted">
+                Work through your guest list on WhatsApp, one ready-written message at a time. Links can be locked or withdrawn.
+              </p>
+            </div>
+            <div>
+              <ul className="flex h-44 flex-col justify-center divide-y divide-line rounded-xl bg-sunken px-4 text-sm">
+                {SAMPLE_REPLIES.map((r) => (
+                  <li key={r.name} className="flex justify-between gap-3 py-3">
+                    <span className="font-medium">{r.name}</span>
+                    <span className={`font-medium ${r.tone}`}>{r.reply}</span>
+                  </li>
+                ))}
+              </ul>
+              <h3 className="mt-4 text-lg font-semibold">Watch replies arrive</h3>
+              <p className="mt-1 leading-relaxed text-muted">
+                See who opened, who is coming and how many seats to plan for. Family-only and VIP events stay hidden from everyone else.
+              </p>
+            </div>
+            <div>
+              <div className="flex h-44 items-center justify-center rounded-xl bg-sunken p-4">
+                <div className="flex w-full max-w-xs items-center gap-3 rounded-lg border border-success bg-surface p-4">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-success text-white">
+                    <Check className="h-5 w-5" />
+                  </span>
+                  <span className="text-sm">
+                    <span className="block font-semibold">Welcome, Amit Kulkarni</span>
+                    <span className="block text-muted">Entry pass admits 2</span>
+                  </span>
+                </div>
+              </div>
+              <h3 className="mt-4 text-lg font-semibold">Check guests in</h3>
+              <p className="mt-1 leading-relaxed text-muted">
+                Every confirmed guest gets a QR pass. Scan it at the gate, and a forwarded copy is refused the second time.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <h2 className="font-display text-3xl font-bold tracking-tight sm:text-4xl">
+            Pay once per celebration
+          </h2>
+          <Link to="/pricing" className="inline-flex items-center gap-1.5 text-sm font-semibold text-brand hover:underline">
+            Compare plans <ArrowRight className="h-4 w-4" />
+          </Link>
+        </div>
+        <dl className="mt-8 grid border-t border-line sm:grid-cols-2 lg:grid-cols-4">
+          {SUBSCRIPTION_PLANS.map((plan) => (
+            <div key={plan.id} className="border-b border-line py-6 pr-6">
+              <dt className="font-medium">{plan.name}</dt>
+              <dd className="mt-1 font-display text-4xl font-bold">₹{plan.priceInr}</dd>
+              <dd className="mt-2 text-sm text-muted">{plan.features[0]}</dd>
             </div>
           ))}
-        </div>
+        </dl>
       </section>
 
-      {/* Pricing Preview */}
-      <section className="border-t border-[#E6DFD3] bg-[#F3EFE8]/60 py-20">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <div className="text-center max-w-xl mx-auto">
-            <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#A6823F]">
-              Simple Indian Pricing
-            </p>
-            <h2 className="mt-2 font-invite-serif text-4xl font-bold text-[#1E1B2E]">
-              Start free, upgrade for weddings & AI Studio
-            </h2>
-          </div>
-
-          <div className="mt-12 grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
-            {tiers.map((tier) => (
-              <div
-                key={tier.name}
-                className={`rounded-3xl p-6 flex flex-col justify-between ${
-                  tier.highlight
-                    ? "bg-[#1B1035] text-white shadow-xl ring-2 ring-[#C6A15B]"
-                    : "border border-[#E6DFD3] bg-white text-[#1E1B2E]"
-                }`}
-              >
-                <div>
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-base font-bold">{tier.name}</h3>
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                        tier.highlight
-                          ? "bg-[#C6A15B] text-[#1E1B2E]"
-                          : "bg-[#F3EFE8] text-[#645E78]"
-                      }`}
-                    >
-                      {tier.note}
-                    </span>
-                  </div>
-                  <p className="mt-4 font-invite-serif text-4xl font-bold">
-                    {tier.price}
-                  </p>
-                  <ul className="mt-5 space-y-2.5 text-xs">
-                    {tier.items.map((item) => (
-                      <li key={item} className="flex items-start gap-2">
-                        <CheckCircle2
-                          className={`h-4 w-4 shrink-0 mt-0.5 ${
-                            tier.highlight ? "text-[#F5D08A]" : "text-[#4C1D95]"
-                          }`}
-                        />
-                        <span className={tier.highlight ? "text-white/90" : "text-[#645E78]"}>
-                          {item}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-
-                <Link
-                  to="/dashboard"
-                  className={`mt-6 block rounded-xl py-2.5 text-center text-xs font-bold transition ${
-                    tier.highlight
-                      ? "bg-[#C6A15B] text-[#1E1B2E] hover:bg-[#d6b26d]"
-                      : "bg-[#F3EFE8] text-[#1E1B2E] hover:bg-[#E6DFD3]"
-                  }`}
-                >
-                  Get Started
-                </Link>
-              </div>
-            ))}
-          </div>
+      <footer className="border-t border-line">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-8 text-sm text-muted sm:px-6 lg:px-8">
+          <Logo />
+          <span>Make the guest list feel personal.</span>
         </div>
-      </section>
+      </footer>
     </div>
   );
 }

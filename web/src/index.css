@@ -1,29 +1,86 @@
 @import "tailwindcss";
 
+/*
+ * App theme: peacock green and marigold on clean paper.
+ * Guest-facing pages override these tokens with the invitation's own colours
+ * (see utils/inviteTheme.js), so always use the token classes, never raw hex.
+ */
 @theme {
-  --color-warm-white: #FAF8F5;
-  --color-surface-alt: #F3EFE8;
-  --color-border-warm: #E6DFD3;
-  --color-deep-violet: #4C1D95;
-  --color-deep-violet-dark: #3B1378;
-  --color-champagne: #C6A15B;
-  --color-champagne-dark: #A6823F;
-  --color-ink: #1E1B2E;
-  --color-ink-muted: #645E78;
-  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
-  --font-serif: "Cormorant Garamond", Georgia, serif;
+  --color-canvas: #F6F8F6;
+  --color-surface: #FFFFFF;
+  --color-sunken: #EBEFEC;
+  --color-line: #D9E0DB;
+  --color-brand: #0B5D4E;
+  --color-brand-dark: #08473C;
+  --color-on-brand: #FFFFFF;
+  --color-night: #0B2721;
+  --color-accent: #F2A41F;
+  --color-accent-dark: #E0930F;
+  --color-accent-light: #FFD27A;
+  --color-accent-soft: #FDF1DA;
+  --color-accent-ink: #875000;
+  --color-ink: #13201C;
+  --color-muted: #55645D;
+  --color-success: #15803D;
+  --color-success-dark: #166534;
+  --font-sans: "Figtree", system-ui, -apple-system, sans-serif;
+  --font-display: "Bricolage Grotesque", "Figtree", system-ui, sans-serif;
 }
 
 body {
   font-family: var(--font-sans);
-  background-color: #FAF8F5;
-  color: #1E1B2E;
+  background-color: var(--color-canvas);
+  color: var(--color-ink);
 }
 
 .font-invite-serif {
   font-family: "Cormorant Garamond", Georgia, serif;
 }
 
-.font-invite-editorial {
-  font-family: "Playfair Display", Georgia, serif;
+:where(a, button, input, select, textarea, summary):focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex min-h-10 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-lg px-4 py-2 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-60;
+  }
+  .btn-primary {
+    @apply bg-brand text-on-brand hover:bg-brand-dark;
+  }
+  .btn-accent {
+    @apply bg-accent text-[#13201C] hover:bg-accent-dark;
+  }
+  .btn-secondary {
+    @apply border border-line bg-surface text-ink hover:border-brand hover:text-brand;
+  }
+  .btn-icon {
+    @apply inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-line bg-surface text-muted transition-colors hover:border-brand hover:text-brand;
+  }
+  .panel {
+    @apply rounded-xl border border-line bg-surface;
+  }
+  .field {
+    @apply w-full rounded-lg border border-line bg-surface px-3 py-2.5 text-sm text-ink outline-none placeholder:text-muted/70 focus:border-brand;
+  }
+  .field-label {
+    @apply mb-1.5 block text-sm font-medium text-ink;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }

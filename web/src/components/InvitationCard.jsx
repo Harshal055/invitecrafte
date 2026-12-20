@@ -178,7 +178,7 @@ export default function InvitationCard({
 
           <p
             className={`max-w-[88%] leading-relaxed ${
-              compact ? "text-[8px] line-clamp-2" : "text-xs sm:text-sm"
+              compact ? `text-[8px] ${designData.photoUrl ? "line-clamp-1" : "line-clamp-2"}` : "text-xs sm:text-sm"
             }`}
             style={{ color: theme.mutedColor }}
           >
@@ -218,7 +218,7 @@ export default function InvitationCard({
             style={{ color: theme.mutedColor }}
           >
             <MapPin className={compact ? "h-2.5 w-2.5 shrink-0" : "h-3.5 w-3.5 shrink-0"} style={{ color: theme.accentColor }} />
-            <span className="truncate">
+            <span className={compact ? "truncate" : ""}>
               <strong style={{ color: theme.textColor }}>{fields.venueName}</strong>
               {!compact && fields.venueAddress ? ` · ${fields.venueAddress}` : ""}
             </span>

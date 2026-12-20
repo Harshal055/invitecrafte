@@ -7,6 +7,10 @@
     "dev:web": "npm --prefix web run dev",
     "dev:backend": "npm --prefix backend run dev",
     "dev:mobile": "npm --prefix mobile run start",
-    "build:web": "npm --prefix web run build"
+    "build:web": "npm --prefix web run build",
+    "build": "npm --prefix web install --include=dev",
+    "prebuild": "npm --prefix backend install",
+    "postbuild": "npm --prefix web run build",
+    "start": "node backend/src/server.js"
   }
 }

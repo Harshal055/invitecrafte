@@ -1,7 +1,14 @@
 import crypto from "crypto";
 import jwt from "jsonwebtoken";
 
-const JWT_SECRET = process.env.JWT_SECRET || "invitecraft-dev-secret-change-in-production";
+const DEFAULT_DEV_SECRET = "invitecraft-dev-secret-change-in-production";
+const JWT_SECRET = process.env.JWT_SECRET?.trim() || DEFAULT_DEV_SECRET;
+
+if (process.env.NODE_ENV === "production" && JWT_SECRET === DEFAULT_DEV_SECRET) {
+  throw new Error(
+    "[InviteCraft Auth] JWT_SECRET must be set to a private value in production."
+  );
+}
 
 export function generateInviteToken() {
   return crypto.randomBytes(16).toString("hex");

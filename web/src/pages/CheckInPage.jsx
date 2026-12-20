@@ -9,10 +9,10 @@ import {
   Camera,
   CameraOff,
   RotateCcw,
-  Users,
 } from "lucide-react";
 import { inviteApi } from "../services/api";
 import { useInviteStore } from "../store/useInviteStore";
+import EventUnavailable from "../components/PageState";
 
 /**
  * Live Venue Gate QR Check-In Scanner (/events/:id/checkin)
@@ -27,7 +27,7 @@ export default function CheckInPage() {
     syncFromServer();
   }, [syncFromServer]);
 
-  const event = events.find((e) => e.id === id) || events[0];
+  const event = events.find((e) => e.id === id);
   const eventGuests = guests.filter((g) => g.eventId === event?.id);
   const confirmedGuests = eventGuests.filter((g) => g.rsvp?.status === "accepted");
 
@@ -60,7 +60,7 @@ export default function CheckInPage() {
   async function startCamera() {
     setCameraNote("");
     if (!navigator.mediaDevices?.getUserMedia) {
-      setCameraNote("Camera not available in this browser — enter pass code manually below.");
+      setCameraNote("The camera isn't available in this browser. Type the pass code instead.");
       return;
     }
     try {
@@ -89,10 +89,10 @@ export default function CheckInPage() {
           } catch {}
         }, 500);
       } else {
-        setCameraNote("Live camera active. If auto-QR detection isn't supported in this browser, type the pass code below.");
+        setCameraNote("This browser can't read QR codes automatically. Type the pass code shown on the guest's phone.");
       }
     } catch {
-      setCameraNote("Camera permission denied or unavailable — use manual pass code entry below.");
+      setCameraNote("Camera access was blocked. Allow it in your browser settings, or type the pass code.");
     }
   }
 
@@ -104,6 +104,8 @@ export default function CheckInPage() {
       setResult(res);
       setCodeInput("");
       await syncFromServer();
+    } catch {
+      setResult({ status: "OFFLINE", message: "Couldn't reach the server. Check the connection and scan again." });
     } finally {
       setChecking(false);
     }
@@ -115,7 +117,7 @@ export default function CheckInPage() {
   }
 
   if (!event) {
-    return <div className="p-16 text-center text-sm text-[#645E78]">Loading gate scanner…</div>;
+    return <EventUnavailable />;
   }
 
   const expectedSeats = confirmedGuests.reduce((sum, g) => sum + (g.rsvp?.guestCount || 1), 0);
@@ -124,186 +126,130 @@ export default function CheckInPage() {
     .reduce((sum, g) => sum + (g.rsvp?.guestCount || 1), 0);
   const arrivedPct = expectedSeats > 0 ? Math.round((arrivedSeats / expectedSeats) * 100) : 0;
 
+  const tone =
+    result?.status === "CHECKED_IN"
+      ? { box: "bg-emerald-700 text-white", icon: CheckCircle2, title: "Let them in" }
+      : result?.status === "ALREADY_USED"
+      ? { box: "bg-rose-700 text-white", icon: XCircle, title: "Pass already used" }
+      : {
+          box: "bg-amber-100 text-amber-950",
+          icon: AlertTriangle,
+          title: result?.status === "OFFLINE" ? "Not checked" : "Not admitted",
+        };
+  const ToneIcon = tone.icon;
+
   return (
-    <div className="mx-auto max-w-4xl px-4 py-10 sm:px-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <Link
-            to={`/events/${event.id}/share`}
-            className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[#E6DFD3] bg-white text-[#1E1B2E] hover:bg-[#F3EFE8]"
-          >
-            <ArrowLeft className="h-4 w-4" />
-          </Link>
+    <div className="mx-auto max-w-3xl px-4 py-8 sm:px-6">
+      <div className="flex items-center gap-3">
+        <Link to={`/events/${event.id}/share`} aria-label="Back to guests" className="btn-icon">
+          <ArrowLeft className="h-4 w-4" />
+        </Link>
+        <div className="min-w-0">
+          <h1 className="font-display text-2xl font-bold tracking-tight sm:text-3xl">Check-in</h1>
+          <p className="truncate text-sm text-muted">{event.title}</p>
+        </div>
+      </div>
+
+      <div className="mt-6">
+        <p className="flex items-baseline justify-between gap-3">
+          <span>
+            <strong className="font-display text-3xl font-bold tabular-nums">{arrivedSeats}</strong>{" "}
+            <span className="text-muted">of {expectedSeats} seats arrived</span>
+          </span>
+          <span className="text-sm font-semibold tabular-nums">{arrivedPct}%</span>
+        </p>
+        <div className="mt-2 h-2 overflow-hidden rounded-full bg-line">
+          <div className="h-full rounded-full bg-brand transition-all duration-500" style={{ width: `${arrivedPct}%` }} />
+        </div>
+      </div>
+
+      {result && (
+        <div role="alert" className={`mt-6 flex items-start gap-4 rounded-xl p-5 ${tone.box}`}>
+          <ToneIcon className="mt-0.5 h-8 w-8 shrink-0" />
           <div>
-            <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#A6823F]">
-              Venue Gate QR Check-In
-            </p>
-            <h1 className="font-invite-serif text-3xl font-bold text-[#1E1B2E]">
-              {event.title}
-            </h1>
+            <p className="font-display text-2xl font-bold">{tone.title}</p>
+            <p className="mt-1">{result.message}</p>
           </div>
         </div>
+      )}
 
+      <div className="panel mt-6 p-5">
+        {cameraActive && (
+          <video ref={videoRef} playsInline muted className="mb-4 h-72 w-full rounded-lg bg-black object-cover" />
+        )}
         <button
           type="button"
           onClick={cameraActive ? stopCamera : startCamera}
-          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition cursor-pointer ${
-            cameraActive
-              ? "bg-rose-600 text-white"
-              : "bg-[#4C1D95] text-white hover:bg-[#3B1378]"
-          }`}
+          className={`btn min-h-12 w-full ${cameraActive ? "btn-secondary" : "btn-primary"}`}
         >
-          {cameraActive ? <CameraOff className="h-4 w-4" /> : <Camera className="h-4 w-4" />}
-          {cameraActive ? "Stop Camera" : "Open Camera Scanner"}
+          {cameraActive ? <CameraOff className="h-5 w-5" /> : <Camera className="h-5 w-5" />}
+          {cameraActive ? "Stop camera" : "Scan a QR pass"}
         </button>
-      </div>
+        {cameraNote && <p className="mt-3 text-sm text-accent-ink">{cameraNote}</p>}
 
-      {/* Live Arrival Progress */}
-      <div className="mt-6 rounded-3xl border border-[#E6DFD3] bg-white p-6 shadow-xs">
-        <div className="flex items-center justify-between text-xs font-bold">
-          <span className="inline-flex items-center gap-1.5 text-[#645E78]">
-            <Users className="h-4 w-4 text-[#4C1D95]" />
-            Live Venue Arrivals
-          </span>
-          <span className="text-[#4C1D95]">
-            {arrivedSeats} / {expectedSeats} confirmed seats arrived ({arrivedPct}%)
-          </span>
-        </div>
-        <div className="mt-3 h-3 w-full overflow-hidden rounded-full bg-[#F3EFE8]">
-          <div
-            className="h-full rounded-full bg-gradient-to-r from-[#4C1D95] to-[#C6A15B] transition-all duration-500"
-            style={{ width: `${arrivedPct}%` }}
-          />
-        </div>
-      </div>
-
-      {/* Camera Feed (when active) */}
-      {cameraActive && (
-        <div className="mt-6 overflow-hidden rounded-3xl border-2 border-[#4C1D95] bg-black">
-          <video ref={videoRef} playsInline muted className="h-72 w-full object-cover" />
-        </div>
-      )}
-      {cameraNote && (
-        <p className="mt-3 text-center text-xs text-amber-800">{cameraNote}</p>
-      )}
-
-      {/* Manual / Scanner Input Box */}
-      <div className="mt-6 rounded-3xl border border-[#C6A15B]/50 bg-white p-6 shadow-sm">
-        <form onSubmit={handleSubmit} className="flex flex-col gap-3 sm:flex-row">
-          <input
-            type="text"
-            value={codeInput}
-            onChange={(e) => setCodeInput(e.target.value)}
-            placeholder="Scan QR or enter VIP Pass Code (e.g. IC-AMIT-01)"
-            className="flex-1 rounded-xl border border-[#E6DFD3] bg-[#FAF8F5] px-4 py-3 font-mono text-sm font-semibold uppercase outline-none focus:border-[#4C1D95] focus:bg-white"
-          />
-          <button
-            type="submit"
-            disabled={checking}
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#4C1D95] px-6 py-3 text-sm font-bold text-white hover:bg-[#3B1378] disabled:opacity-60 cursor-pointer"
-          >
-            <ScanLine className="h-4 w-4" />
-            {checking ? "Verifying…" : "Verify & Check In"}
-          </button>
-        </form>
-
-        {/* Gate Verification Result Banner */}
-        {result && (
-          <div
-            className={`mt-5 flex items-start gap-3.5 rounded-2xl border-2 p-5 ${
-              result.status === "CHECKED_IN"
-                ? "border-emerald-500 bg-emerald-50 text-emerald-900"
-                : result.status === "ALREADY_USED"
-                ? "border-rose-500 bg-rose-50 text-rose-900"
-                : "border-amber-500 bg-amber-50 text-amber-900"
-            }`}
-          >
-            {result.status === "CHECKED_IN" ? (
-              <CheckCircle2 className="h-7 w-7 shrink-0 text-emerald-600" />
-            ) : result.status === "ALREADY_USED" ? (
-              <XCircle className="h-7 w-7 shrink-0 text-rose-600" />
-            ) : (
-              <AlertTriangle className="h-7 w-7 shrink-0 text-amber-600" />
-            )}
-            <div className="flex-1">
-              <p className="text-sm font-extrabold uppercase tracking-wider">
-                {result.status === "CHECKED_IN"
-                  ? "ENTRY APPROVED"
-                  : result.status === "ALREADY_USED"
-                  ? "DUPLICATE PASS BLOCKED"
-                  : "ACCESS DENIED"}
-              </p>
-              <p className="mt-1 text-sm font-medium">{result.message}</p>
-              {result.guest && (
-                <p className="mt-1 text-xs opacity-80">
-                  Tier: {(result.guest.group || "general").toUpperCase()} · Admits{" "}
-                  {result.guest.rsvp?.guestCount || 1} guest(s)
-                </p>
-              )}
-            </div>
+        <form onSubmit={handleSubmit} className="mt-5 border-t border-line pt-5">
+          <label htmlFor="pass-code" className="field-label">
+            Or type the pass code
+          </label>
+          <div className="flex gap-2">
+            <input
+              id="pass-code"
+              type="text"
+              autoComplete="off"
+              value={codeInput}
+              onChange={(e) => setCodeInput(e.target.value)}
+              placeholder="IC-AMIT-01"
+              className="field min-w-0 flex-1 font-mono uppercase"
+            />
+            <button type="submit" disabled={checking || !codeInput.trim()} className="btn btn-secondary">
+              <ScanLine className="h-4 w-4" />
+              {checking ? "Checking…" : "Check in"}
+            </button>
           </div>
-        )}
+        </form>
       </div>
 
-      {/* Confirmed Guest Pass List */}
-      <div className="mt-6 rounded-3xl border border-[#E6DFD3] bg-white p-6 shadow-xs">
-        <h2 className="text-sm font-bold uppercase tracking-wider text-[#645E78]">
-          Confirmed VIP Passes ({confirmedGuests.length})
-        </h2>
-        <div className="mt-4 space-y-2.5">
+      <h2 className="mt-8 font-display text-lg font-bold">Expected guests ({confirmedGuests.length})</h2>
+      {confirmedGuests.length === 0 ? (
+        <p className="mt-2 text-sm text-muted">Guests appear here once they accept the invitation.</p>
+      ) : (
+        <ul className="panel mt-3 divide-y divide-line">
           {confirmedGuests.map((guest) => (
-            <div
-              key={guest.id}
-              className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E6DFD3] bg-[#FAF8F5] px-4 py-3"
-            >
+            <li key={guest.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
               <div>
-                <p className="font-semibold text-[#1E1B2E] text-sm">
-                  {guest.name}{" "}
-                  <span className="ml-1.5 rounded-full bg-[#F7EFE0] px-2 py-0.5 text-[10px] font-bold uppercase text-[#A6823F]">
-                    {guest.group || "general"}
+                <p className="font-semibold">{guest.name}</p>
+                <p className="text-sm text-muted">
+                  Admits {guest.rsvp?.guestCount || 1}, <span className="font-mono">{guest.rsvp?.passCode || "no pass"}</span>
+                </p>
+              </div>
+              {guest.checkedIn ? (
+                <div className="flex items-center gap-3">
+                  <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-success">
+                    <CheckCircle2 className="h-4 w-4" />
+                    Arrived
                   </span>
-                </p>
-                <p className="text-xs text-[#645E78]">
-                  Pass:{" "}
-                  <code className="font-mono font-bold text-[#4C1D95]">
-                    {guest.rsvp?.passCode || "—"}
-                  </code>{" "}
-                  · Admits {guest.rsvp?.guestCount || 1}
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2">
-                {guest.checkedIn ? (
-                  <>
-                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      Checked In
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => resetGuestCheckIn(guest.id)}
-                      title="Undo check-in"
-                      className="inline-flex items-center gap-1 rounded-lg border border-[#E6DFD3] bg-white px-2.5 py-1 text-xs font-semibold text-[#645E78] hover:text-rose-700 cursor-pointer"
-                    >
-                      <RotateCcw className="h-3 w-3" />
-                      Reset
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => runCheckIn(guest.rsvp?.passCode || guest.token)}
-                    className="rounded-xl bg-[#4C1D95] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#3B1378] cursor-pointer"
-                  >
-                    Check In Now
+                  <button type="button" onClick={() => {
+                      setResult(null);
+                      resetGuestCheckIn(guest.id);
+                    }} className="btn btn-secondary">
+                    <RotateCcw className="h-4 w-4" />
+                    Undo
                   </button>
-                )}
-              </div>
-            </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={checking}
+                  onClick={() => runCheckIn(guest.rsvp?.passCode || guest.token)}
+                  className="btn btn-secondary"
+                >
+                  Check in
+                </button>
+              )}
+            </li>
           ))}
-        </div>
-      </div>
+        </ul>
+      )}
     </div>
   );
 }

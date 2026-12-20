@@ -1,88 +1,120 @@
 import React from "react";
-import { Link, useLocation } from "react-router-dom";
-import { Sparkles, LayoutDashboard, Palette, Send, ScanLine, LogIn } from "lucide-react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { CalendarHeart, LayoutTemplate, Users, ScanLine, BadgeIndianRupee, LogOut, Plus } from "lucide-react";
 import { useInviteStore } from "../store/useInviteStore";
+
+export function Logo() {
+  return (
+    <span className="inline-flex items-center gap-2.5">
+      <svg viewBox="0 0 32 32" className="h-8 w-8" aria-hidden="true">
+        <path d="M4 30V15C4 8 9.4 2 16 2s12 6 12 13v15z" fill="var(--color-brand)" />
+        <path d="M9 30V16c0-4.6 3.1-8 7-8s7 3.4 7 8v14z" fill="var(--color-accent)" />
+        <path d="M9 18l7 6 7-6" fill="none" stroke="var(--color-brand)" strokeWidth="2" />
+      </svg>
+      <span className="font-display text-xl font-bold tracking-tight text-ink">InviteCraft</span>
+    </span>
+  );
+}
 
 export default function Navbar() {
   const { pathname } = useLocation();
-  const { isAuthenticated, user } = useInviteStore();
+  const navigate = useNavigate();
+  const { isAuthenticated, user, events, logout } = useInviteStore();
+
+  // Guests and Check-in follow the event being worked on, not just the newest one
+  const openEventId = pathname.match(/^\/(?:events|editor)\/([^/]+)/)?.[1];
+  const eventId = events.some((e) => e.id === openEventId) ? openEventId : events[0]?.id;
 
   const navItems = [
-    { to: "/dashboard", label: "Studio", icon: LayoutDashboard },
-    { to: "/templates", label: "AI & Templates", icon: Palette },
-    { to: "/events/evt-rahul-priya/share", label: "Guests & Privacy", icon: Send },
-    { to: "/events/evt-rahul-priya/checkin", label: "Gate QR", icon: ScanLine },
+    { to: "/dashboard", label: "Events", icon: CalendarHeart },
+    { to: "/templates", label: "Templates", icon: LayoutTemplate },
+    ...(eventId
+      ? [
+          { to: `/events/${eventId}/share`, label: "Guests", icon: Users },
+          { to: `/events/${eventId}/checkin`, label: "Check-in", icon: ScanLine },
+        ]
+      : []),
+    { to: "/pricing", label: "Plans", icon: BadgeIndianRupee },
   ];
 
+  function handleSignOut() {
+    logout();
+    navigate("/auth");
+  }
+
   return (
-    <header className="sticky top-0 z-40 border-b border-[#E6DFD3]/90 bg-[#FAF8F5]/85 backdrop-blur-xl">
-      <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 sm:px-6 lg:px-8">
-        <Link to="/" className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#4C1D95] to-[#1B1035] text-[#F5D08A] shadow-md shadow-[#4C1D95]/20 ring-1 ring-[#C6A15B]/40">
-            <Sparkles className="h-4.5 w-4.5" />
-          </div>
-          <div className="flex items-baseline gap-1.5">
-            <span className="font-invite-serif text-2xl font-bold tracking-tight text-[#1E1B2E]">
-              Invite<span className="text-[#4C1D95]">Craft</span>
-            </span>
-            <span className="hidden rounded-full bg-[#1B1035] px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-widest text-[#F5D08A] sm:inline-block">
-              AI
-            </span>
-          </div>
-        </Link>
+    <>
+      <header className="sticky top-0 z-40 border-b border-line bg-surface">
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+          <Link to="/" aria-label="InviteCraft home">
+            <Logo />
+          </Link>
 
-        <nav className="hidden items-center gap-1 md:flex">
-          {navItems.map(({ to, label, icon: Icon }) => {
-            const active = pathname === to || (to !== "/" && pathname.startsWith(to));
-            return (
-              <Link
-                key={to}
-                to={to}
-                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
-                  active
-                    ? "bg-[#4C1D95] text-white shadow-xs"
-                    : "text-[#645E78] hover:bg-[#F3EFE8] hover:text-[#1E1B2E]"
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                {label}
-              </Link>
-            );
-          })}
-        </nav>
+          <nav aria-label="Main" className="hidden h-full items-center gap-6 md:flex">
+            {navItems.map(({ to, label }) => {
+              const active = pathname === to;
+              return (
+                <Link
+                  key={to}
+                  to={to}
+                  aria-current={active ? "page" : undefined}
+                  className={`flex h-full items-center border-b-2 pt-0.5 text-sm font-medium transition-colors ${
+                    active
+                      ? "border-brand text-brand"
+                      : "border-transparent text-muted hover:text-ink"
+                  }`}
+                >
+                  {label}
+                </Link>
+              );
+            })}
+          </nav>
 
-        <div className="flex items-center gap-2.5">
-          {isAuthenticated ? (
-            <>
-              <Link
-                to="/templates"
-                className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#4C1D95] to-[#3B1378] px-4 py-2 text-xs font-bold text-white shadow-md shadow-[#4C1D95]/20 transition hover:opacity-95"
-              >
-                <Sparkles className="h-3.5 w-3.5 text-[#F5D08A]" />
-                AI Create
-              </Link>
-              <Link
-                to="/auth"
-                title="Switch account"
-                className="hidden items-center gap-2 rounded-full border border-[#E6DFD3] bg-white px-3 py-1.5 text-xs font-semibold text-[#1E1B2E] sm:inline-flex"
-              >
-                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#1B1035] text-[#F5D08A]">
-                  {user.name.slice(0, 1)}
-                </span>
-                <span>{user.name.split(" ")[0]}</span>
-              </Link>
-            </>
-          ) : (
-            <Link
-              to="/auth"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#4C1D95] px-4 py-2 text-xs font-bold text-white hover:bg-[#3B1378]"
-            >
-              <LogIn className="h-4 w-4" />
-              Sign In
+          <div className="flex items-center gap-2">
+            <Link to="/templates" className="btn btn-primary hidden sm:inline-flex">
+              <Plus className="h-4 w-4" />
+              New invitation
             </Link>
-          )}
+            {isAuthenticated ? (
+              <>
+                <span className="hidden px-1 text-right text-sm leading-tight lg:block">
+                  <span className="block font-semibold">{user.name.split(" ")[0]}</span>
+                  <span className="block text-xs capitalize text-muted">{user.plan} plan</span>
+                </span>
+                <button type="button" onClick={handleSignOut} aria-label="Sign out" title="Sign out" className="btn-icon">
+                  <LogOut className="h-4 w-4" />
+                </button>
+              </>
+            ) : (
+              <Link to="/auth" className="btn btn-secondary">
+                Sign in
+              </Link>
+            )}
+          </div>
         </div>
-      </div>
-    </header>
+      </header>
+
+      <nav
+        aria-label="Main"
+        className="fixed inset-x-0 bottom-0 z-40 flex border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] md:hidden"
+      >
+        {navItems.map(({ to, label, icon: Icon }) => {
+          const active = pathname === to;
+          return (
+            <Link
+              key={to}
+              to={to}
+              aria-current={active ? "page" : undefined}
+              className={`flex flex-1 flex-col items-center gap-1 py-2.5 text-xs font-medium ${
+                active ? "text-brand" : "text-muted"
+              }`}
+            >
+              <Icon className="h-5 w-5" />
+              {label}
+            </Link>
+          );
+        })}
+      </nav>
+    </>
   );
 }

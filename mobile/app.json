@@ -6,9 +6,6 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
-    "splash": {
-      "backgroundColor": "#FAF8F5"
-    },
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "in.invitecraft.app"
@@ -16,7 +13,7 @@
     "android": {
       "package": "in.invitecraft.app",
       "adaptiveIcon": {
-        "backgroundColor": "#4C1D95"
+        "backgroundColor": "#0B5D4E"
       }
     },
     "plugins": [

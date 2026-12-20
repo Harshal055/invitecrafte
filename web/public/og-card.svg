@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1B1035" />
+      <stop offset="55%" stop-color="#3B1378" />
+      <stop offset="100%" stop-color="#1E1136" />
+    </linearGradient>
+    <linearGradient id="gold" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#C6A15B" />
+      <stop offset="50%" stop-color="#F5D08A" />
+      <stop offset="100%" stop-color="#B58B45" />
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="630" fill="url(#bg)" />
+  <rect x="36" y="36" width="1128" height="558" rx="28" fill="none" stroke="url(#gold)" stroke-width="3" opacity="0.7" />
+  <rect x="52" y="52" width="1096" height="526" rx="20" fill="none" stroke="#F5D08A" stroke-width="1" opacity="0.35" />
+  <circle cx="600" cy="205" r="56" fill="url(#gold)" />
+  <text x="600" y="217" text-anchor="middle" font-family="Georgia, serif" font-size="34" font-weight="bold" fill="#1B1035">IC</text>
+  <text x="600" y="330" text-anchor="middle" font-family="Georgia, serif" font-size="68" font-weight="bold" fill="#FAF8F5">InviteCraft</text>
+  <text x="600" y="395" text-anchor="middle" font-family="system-ui, sans-serif" font-size="24" letter-spacing="5" fill="#F5D08A">PERSONALIZED LUXURY DIGITAL INVITATIONS</text>
+  <text x="600" y="465" text-anchor="middle" font-family="Georgia, serif" font-size="26" fill="#E6DFD3">Tap to unveil your animated invitation &amp; live RSVP</text>
+</svg>

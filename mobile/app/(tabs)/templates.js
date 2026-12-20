@@ -23,10 +23,12 @@ const AI_PRESETS = [
 
 export default function TemplatesScreen() {
   const router = useRouter();
-  const { templates, createFromTemplate } = useMobileStore();
+  const { user, templates, createFromTemplate } = useMobileStore();
   const [category, setCategory] = useState("all");
   const [prompt, setPrompt] = useState("");
   const [generating, setGenerating] = useState(false);
+
+  const isFreePlan = String(user?.plan || "free").toLowerCase() === "free";
 
   const filtered =
     category === "all" ? templates : templates.filter((t) => t.category === category);
@@ -59,12 +61,12 @@ export default function TemplatesScreen() {
       <View style={styles.aiCard}>
         <View style={styles.glowOrb} />
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          <Sparkles size={15} color="#F5D08A" />
-          <Text style={styles.aiKicker}>INVITECRAFT AI GENERATOR</Text>
+          <Sparkles size={15} color="#FFD27A" />
+          <Text style={styles.aiKicker}>Create with AI</Text>
         </View>
-        <Text style={styles.aiTitle}>Describe your dream invitation</Text>
+        <Text style={styles.aiTitle}>Describe your event</Text>
         <Text style={styles.aiSub}>
-          AI selects the theme, serif pairing, wording, and animated reveal — 100% editable afterwards.
+          You get a theme, wording and an opening animation. You can edit everything after.
         </Text>
 
         <TextInput
@@ -83,12 +85,12 @@ export default function TemplatesScreen() {
           activeOpacity={0.85}
         >
           {generating ? (
-            <ActivityIndicator size="small" color="#1E1B2E" />
+            <ActivityIndicator size="small" color="#13201C" />
           ) : (
-            <Wand2 size={16} color="#1E1B2E" />
+            <Wand2 size={16} color="#13201C" />
           )}
           <Text style={styles.aiBtnText}>
-            {generating ? "AI Crafting Design…" : "Generate with AI"}
+            {generating ? "Creating…" : "Create invitation"}
           </Text>
         </TouchableOpacity>
 
@@ -103,7 +105,7 @@ export default function TemplatesScreen() {
               style={styles.presetChip}
               onPress={() => handleAiCreate(preset)}
             >
-              <Text style={styles.presetText}>✨ {preset}</Text>
+              <Text style={styles.presetText}>{preset}</Text>
             </TouchableOpacity>
           ))}
         </ScrollView>
@@ -122,7 +124,7 @@ export default function TemplatesScreen() {
             onPress={() => setCategory(cat.id)}
             style={[
               styles.chip,
-              category === cat.id && { backgroundColor: "#4C1D95", borderColor: "#4C1D95" },
+              category === cat.id && { backgroundColor: "#0B5D4E", borderColor: "#0B5D4E" },
             ]}
           >
             <Text style={[styles.chipText, category === cat.id && { color: "#FFFFFF" }]}>
@@ -139,7 +141,7 @@ export default function TemplatesScreen() {
             <Text style={styles.tplTitle}>{tpl.title}</Text>
             {tpl.tier === "premium" && (
               <View style={styles.proPill}>
-                <Crown size={11} color="#F5D08A" />
+                <Crown size={11} color="#FFD27A" />
                 <Text style={styles.proText}>PRO</Text>
               </View>
             )}
@@ -148,13 +150,21 @@ export default function TemplatesScreen() {
           <TouchableOpacity
             style={styles.useBtn}
             onPress={async () => {
+              if (tpl.tier === "premium" && isFreePlan) {
+                router.push("/(tabs)/profile");
+                return;
+              }
               const evt = await createFromTemplate(tpl.id);
               router.push(`/editor/${evt.id}`);
             }}
             activeOpacity={0.85}
           >
-            <Sparkles size={14} color="#4C1D95" />
-            <Text style={styles.useBtnText}>Customize in AI Studio</Text>
+            <Sparkles size={14} color="#0B5D4E" />
+            <Text style={styles.useBtnText}>
+              {tpl.tier === "premium" && isFreePlan
+                ? "Unlock PRO Plan (₹99+)"
+                : "Customize in AI Studio"}
+            </Text>
           </TouchableOpacity>
         </View>
       ))}
@@ -163,14 +173,14 @@ export default function TemplatesScreen() {
 }
 
 const styles = StyleSheet.create({
-  page: { flex: 1, backgroundColor: "#FAF8F5" },
+  page: { flex: 1, backgroundColor: "#F6F8F6" },
   aiCard: {
-    backgroundColor: "#1B1035",
+    backgroundColor: "#0B2721",
     borderRadius: 26,
     padding: 20,
     overflow: "hidden",
     borderWidth: 1,
-    borderColor: "rgba(198,161,91,0.45)",
+    borderColor: "rgba(242,164,31,0.45)",
   },
   glowOrb: {
     position: "absolute",
@@ -179,11 +189,10 @@ const styles = StyleSheet.create({
     width: 160,
     height: 160,
     borderRadius: 80,
-    backgroundColor: "rgba(124,58,237,0.35)",
+    backgroundColor: "rgba(18,128,107,0.35)",
   },
-  aiKicker: { color: "#F5D08A", fontSize: 10, fontWeight: "800", letterSpacing: 1.5 },
+  aiKicker: { color: "#FFD27A", fontSize: 12, fontWeight: "800" },
   aiTitle: {
-    fontFamily: "serif",
     fontSize: 28,
     fontWeight: "700",
     color: "#FFFFFF",
@@ -199,7 +208,7 @@ const styles = StyleSheet.create({
     marginTop: 14,
     backgroundColor: "rgba(255,255,255,0.1)",
     borderWidth: 1,
-    borderColor: "rgba(245,208,138,0.32)",
+    borderColor: "rgba(255,210,122,0.32)",
     borderRadius: 16,
     paddingHorizontal: 14,
     paddingVertical: 12,
@@ -214,11 +223,11 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
-    backgroundColor: "#C6A15B",
+    backgroundColor: "#F2A41F",
     borderRadius: 14,
     paddingVertical: 13,
   },
-  aiBtnText: { color: "#1E1B2E", fontWeight: "800", fontSize: 14 },
+  aiBtnText: { color: "#13201C", fontWeight: "800", fontSize: 14 },
   presetChip: {
     backgroundColor: "rgba(255,255,255,0.1)",
     borderWidth: 1,
@@ -227,23 +236,23 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 7,
   },
-  presetText: { color: "#FAF8F5", fontSize: 11, fontWeight: "600" },
+  presetText: { color: "#F6F8F6", fontSize: 11, fontWeight: "600" },
   chip: {
     paddingHorizontal: 15,
     paddingVertical: 9,
     borderRadius: 999,
     borderWidth: 1,
-    borderColor: "#E6DFD3",
+    borderColor: "#D9E0DB",
     backgroundColor: "#FFFFFF",
   },
-  chipText: { fontSize: 12, fontWeight: "700", color: "#645E78" },
+  chipText: { fontSize: 12, fontWeight: "700", color: "#55645D" },
   tplCard: {
     backgroundColor: "#FFFFFF",
     borderRadius: 24,
     padding: 15,
     marginBottom: 16,
     borderWidth: 1,
-    borderColor: "#E6DFD3",
+    borderColor: "#D9E0DB",
   },
   tplHeader: {
     marginTop: 12,
@@ -252,29 +261,29 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     gap: 8,
   },
-  tplTitle: { fontFamily: "serif", fontSize: 22, fontWeight: "700", color: "#1E1B2E", flex: 1 },
+  tplTitle: { fontSize: 22, fontWeight: "700", color: "#13201C", flex: 1 },
   proPill: {
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
-    backgroundColor: "#1B1035",
+    backgroundColor: "#0B2721",
     paddingHorizontal: 9,
     paddingVertical: 4,
     borderRadius: 999,
   },
-  proText: { color: "#F5D08A", fontSize: 10, fontWeight: "800" },
-  tplDesc: { fontSize: 12, color: "#645E78", marginTop: 4, lineHeight: 18 },
+  proText: { color: "#FFD27A", fontSize: 10, fontWeight: "800" },
+  tplDesc: { fontSize: 12, color: "#55645D", marginTop: 4, lineHeight: 18 },
   useBtn: {
     marginTop: 14,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 7,
-    backgroundColor: "#F7EFE0",
+    backgroundColor: "#FDF1DA",
     borderWidth: 1,
-    borderColor: "rgba(198,161,91,0.5)",
+    borderColor: "rgba(242,164,31,0.5)",
     borderRadius: 14,
     paddingVertical: 12,
   },
-  useBtnText: { color: "#4C1D95", fontWeight: "800", fontSize: 13 },
+  useBtnText: { color: "#0B5D4E", fontWeight: "800", fontSize: 13 },
 });

@@ -2,15 +2,14 @@ import React, { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { motion } from "framer-motion";
 import {
-  Lock,
-  Globe,
   Phone,
   User,
   Sparkles,
   ArrowRight,
   ShieldAlert,
 } from "lucide-react";
-import { DESIGN_THEMES, extractMonogram } from "@design-engine/index.js";
+import { extractMonogram } from "@design-engine/index.js";
+import { inviteThemeStyle } from "../utils/inviteTheme";
 import { inviteApi } from "../services/api";
 
 /**
@@ -72,9 +71,9 @@ export default function PublicEventAccessPage() {
 
   if (loading) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-[#FAF8F5] p-6">
-        <Sparkles className="h-8 w-8 animate-pulse text-[#C6A15B]" />
-        <p className="mt-3 font-invite-serif text-2xl font-bold text-[#1E1B2E]">
+      <div className="flex min-h-screen flex-col items-center justify-center bg-canvas p-6">
+        <Sparkles className="h-8 w-8 animate-pulse text-accent" />
+        <p className="mt-3 font-invite-serif text-2xl font-bold text-ink">
           Loading event access…
         </p>
       </div>
@@ -83,17 +82,17 @@ export default function PublicEventAccessPage() {
 
   if (notFound || !eventInfo) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-[#FAF8F5] p-6 text-center">
-        <Sparkles className="h-8 w-8 text-[#C6A15B]" />
-        <h1 className="mt-3 font-invite-serif text-3xl font-bold text-[#1E1B2E]">
+      <div className="flex min-h-screen flex-col items-center justify-center bg-canvas p-6 text-center">
+        <Sparkles className="h-8 w-8 text-accent" />
+        <h1 className="mt-3 font-invite-serif text-3xl font-bold text-ink">
           Event Link Not Found
         </h1>
-        <p className="mt-2 max-w-md text-sm text-[#645E78]">
+        <p className="mt-2 max-w-md text-sm text-muted">
           Please double-check the invitation link shared by your host.
         </p>
         <Link
           to="/"
-          className="mt-6 rounded-xl bg-[#4C1D95] px-5 py-2.5 text-sm font-semibold text-white"
+          className="mt-6 rounded-xl bg-brand px-5 py-2.5 text-sm font-semibold text-on-brand"
         >
           Back to InviteCraft
         </Link>
@@ -101,23 +100,19 @@ export default function PublicEventAccessPage() {
     );
   }
 
-  const theme = DESIGN_THEMES[eventInfo.themeId] || DESIGN_THEMES["royal-gold"];
   const isPrivate = eventInfo.accessMode === "private";
   const monogram = extractMonogram(eventInfo.headline);
 
   return (
     <div
       className="flex min-h-screen flex-col items-center justify-center px-4 py-12"
-      style={{
-        background: `radial-gradient(circle at 50% 25%, ${theme.surfaceAccent} 0%, ${theme.background} 70%)`,
-      }}
+      style={inviteThemeStyle(eventInfo.themeId)}
     >
       <motion.div
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.55 }}
-        className="w-full max-w-md rounded-3xl border bg-white/95 p-8 shadow-2xl backdrop-blur-sm"
-        style={{ borderColor: `${theme.accentColor}66` }}
+        className="w-full max-w-md rounded-2xl border border-line bg-surface p-8"
       >
         <div className="flex flex-col items-center text-center">
           <div
@@ -127,35 +122,24 @@ export default function PublicEventAccessPage() {
               border: "2px solid #FAF8F5",
             }}
           >
-            <span className="font-invite-serif text-lg font-bold text-[#1E1B2E]">
+            <span className="font-invite-serif text-lg font-bold text-ink">
               {monogram}
             </span>
           </div>
 
-          <span
-            className={`mt-4 inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-[11px] font-bold uppercase tracking-wider ${
-              isPrivate
-                ? "bg-[#4C1D95]/10 text-[#4C1D95]"
-                : "bg-emerald-50 text-emerald-700"
-            }`}
-          >
-            {isPrivate ? <Lock className="h-3 w-3" /> : <Globe className="h-3 w-3" />}
-            {isPrivate ? "Private Invite-Only Event" : "Public Event Invitation"}
-          </span>
-
-          <h1 className="mt-3 font-invite-serif text-4xl font-bold text-[#1E1B2E]">
+          <h1 className="mt-3 font-invite-serif text-4xl font-bold text-ink">
             {eventInfo.headline}
           </h1>
           {eventInfo.dateLabel && (
-            <p className="mt-1 text-xs font-semibold text-[#A6823F]">
+            <p className="mt-1 text-xs font-semibold text-accent-ink">
               {eventInfo.dateLabel}
             </p>
           )}
 
-          <p className="mt-3 text-xs leading-relaxed text-[#645E78]">
+          <p className="mt-3 text-xs leading-relaxed text-muted">
             {isPrivate
-              ? "Enter your invited mobile number below to fetch and unlock your personal invitation. Venue & schedule remain hidden for uninvited guests."
-              : "Enter your name and mobile number to receive your personalized animated invitation and RSVP."}
+              ? "This event is by invitation. Enter your mobile number to open yours."
+              : "Enter your name and mobile number to open your invitation."}
           </p>
         </div>
 
@@ -169,11 +153,11 @@ export default function PublicEventAccessPage() {
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
           {!isPrivate && (
             <div>
-              <label className="block text-xs font-semibold text-[#1E1B2E]">
-                Your Full Name
+              <label className="block text-xs font-semibold text-ink">
+                Full name
               </label>
-              <div className="mt-1.5 flex items-center gap-2 rounded-xl border border-[#E6DFD3] bg-[#FAF8F5] px-3.5 py-3 focus-within:border-[#4C1D95] focus-within:bg-white">
-                <User className="h-4 w-4 text-[#645E78]" />
+              <div className="mt-1.5 flex items-center gap-2 rounded-xl border border-line bg-canvas px-3.5 py-3 focus-within:border-brand focus-within:bg-surface">
+                <User className="h-4 w-4 text-muted" />
                 <input
                   type="text"
                   required={!isPrivate}
@@ -187,11 +171,11 @@ export default function PublicEventAccessPage() {
           )}
 
           <div>
-            <label className="block text-xs font-semibold text-[#1E1B2E]">
-              {isPrivate ? "Invited Mobile Number" : "Mobile Number"}
+            <label className="block text-xs font-semibold text-ink">
+              Mobile number
             </label>
-            <div className="mt-1.5 flex items-center gap-2 rounded-xl border border-[#E6DFD3] bg-[#FAF8F5] px-3.5 py-3 focus-within:border-[#4C1D95] focus-within:bg-white">
-              <Phone className="h-4 w-4 text-[#645E78]" />
+            <div className="mt-1.5 flex items-center gap-2 rounded-xl border border-line bg-canvas px-3.5 py-3 focus-within:border-brand focus-within:bg-surface">
+              <Phone className="h-4 w-4 text-muted" />
               <input
                 type="tel"
                 required
@@ -206,20 +190,17 @@ export default function PublicEventAccessPage() {
           <button
             type="submit"
             disabled={submitting}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#4C1D95] py-3.5 text-sm font-bold text-white shadow-md transition hover:bg-[#3B1378] disabled:opacity-60 cursor-pointer"
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-3.5 text-sm font-bold text-on-brand shadow-md transition hover:bg-brand-dark disabled:opacity-60 cursor-pointer"
           >
             {submitting
-              ? "Verifying…"
+              ? "Checking…"
               : isPrivate
-              ? "Fetch My Private Invitation"
-              : "Get My Personal Invitation"}
+              ? "Open my invitation"
+              : "Get my invitation"}
             <ArrowRight className="h-4 w-4" />
           </button>
         </form>
 
-        <p className="mt-6 text-center text-[11px] text-[#645E78]">
-          Protected by <span className="font-semibold text-[#4C1D95]">InviteCraft</span> · Venue details stay private until verified
-        </p>
       </motion.div>
     </div>
   );

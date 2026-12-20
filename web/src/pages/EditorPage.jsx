@@ -3,22 +3,16 @@ import { Link, useParams } from "react-router-dom";
 import {
   ArrowLeft,
   Check,
-  Sparkles,
   Smartphone,
   Monitor,
   Users,
   Wand2,
-  Palette,
-  Type,
-  FileText,
   ExternalLink,
   Cloud,
   RefreshCw,
   ImagePlus,
   Trash2,
-  CalendarPlus,
   Download,
-  Music,
 } from "lucide-react";
 import {
   DESIGN_THEMES,
@@ -27,11 +21,13 @@ import {
   MUSIC_STYLES,
   PHOTO_SHAPES,
   SCHEDULE_AUDIENCES,
+  parseEventDate,
 } from "@design-engine/index.js";
 import { useInviteStore } from "../store/useInviteStore";
 import { inviteApi, resolveAssetUrl } from "../services/api";
 import { exportInvitationToPng } from "../utils/exportCardPng";
 import InvitationCard from "../components/InvitationCard";
+import EventUnavailable from "../components/PageState";
 
 const AI_QUICK_PROMPTS = [
   "Switch to midnight violet",
@@ -60,7 +56,7 @@ export default function EditorPage() {
     }
   }, [events.length, syncFromServer]);
 
-  const event = events.find((e) => e.id === id) || events[0];
+  const event = events.find((e) => e.id === id);
   const eventGuests = guests.filter((g) => g.eventId === event?.id);
 
   const fileInputRef = useRef(null);
@@ -72,17 +68,19 @@ export default function EditorPage() {
   const [aiFeedback, setAiFeedback] = useState("");
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [photoError, setPhotoError] = useState("");
 
   if (!event) {
     return (
-      <div className="p-16 text-center">
-        <p className="text-sm text-[#645E78]">Loading invitation workspace…</p>
-      </div>
+      <EventUnavailable />
     );
   }
 
   const { designData } = event;
   const fields = designData.fields;
+  const isPublished = event.status === "published";
+  const dateUnderstood = Boolean(parseEventDate(fields.dateLabel, fields.timeLabel));
   const schedule = designData.schedule || [];
   const currentReveal = designData.revealStyle || "envelope";
   const currentMusic = designData.musicStyle || "royal-chimes";
@@ -107,10 +105,10 @@ export default function EditorPage() {
     updateEventDesign(event.id, (d) => {
       d.schedule = Array.isArray(d.schedule) ? d.schedule : [];
       d.schedule.push({
-        name: "Haldi Ceremony",
-        time: "14 Feb · 11:00 AM",
-        location: "Garden Pavilion",
-        audience: "family",
+        name: "",
+        time: "",
+        location: "",
+        audience: "all",
       });
       return d;
     });
@@ -126,6 +124,7 @@ export default function EditorPage() {
   async function handlePhotoUpload(e) {
     const file = e.target.files?.[0];
     if (!file) return;
+    setPhotoError("");
     setUploadingPhoto(true);
     try {
       const dataUrl = await new Promise((resolve, reject) => {
@@ -141,7 +140,7 @@ export default function EditorPage() {
         return d;
       });
     } catch (err) {
-      alert(err.message || "Could not upload image");
+      setPhotoError(err.message || "That photo couldn't be uploaded.");
     } finally {
       setUploadingPhoto(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
@@ -166,139 +165,79 @@ export default function EditorPage() {
 
   async function handleAiEdit(promptText) {
     const query = (promptText ?? aiPrompt).trim();
-    if (!query) return;
-    await applyAiPromptToEvent(event.id, query);
-    setAiFeedback(`Applied & synced: "${query}"`);
+    if (!query || aiBusy) return;
+    setAiBusy(true);
+    try {
+      await applyAiPromptToEvent(event.id, query);
+    } finally {
+      setAiBusy(false);
+    }
+    setAiFeedback(`Done: "${query}"`);
     setAiPrompt("");
     setTimeout(() => setAiFeedback(""), 3200);
   }
 
   function handlePublish() {
-    updateEventMeta(event.id, { status: "published" });
+    updateEventMeta(event.id, { status: isPublished ? "draft" : "published" });
   }
 
   return (
-    <div className="flex min-h-[calc(100vh-65px)] flex-col bg-[#F3EFE8]/70">
-      {/* Studio Top Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E6DFD3] bg-white px-4 py-3 sm:px-6">
-        <div className="flex items-center gap-3">
-          <Link
-            to="/dashboard"
-            className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#E6DFD3] text-[#1E1B2E] hover:bg-[#FAF8F5]"
-          >
+    <div className="flex min-h-[calc(100vh-64px)] flex-col bg-sunken">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-b border-line bg-surface px-4 py-3 sm:px-6">
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          <Link to="/dashboard" aria-label="Back to events" className="btn-icon">
             <ArrowLeft className="h-4 w-4" />
           </Link>
-          <div>
+          <div className="min-w-0 flex-1">
             <input
               type="text"
+              aria-label="Event name"
               value={event.title}
               onChange={(e) => updateEventMeta(event.id, { title: e.target.value })}
-              className="bg-transparent text-sm font-bold text-[#1E1B2E] outline-none focus:underline sm:text-base"
+              className="w-full max-w-md truncate rounded bg-transparent font-display text-lg font-bold outline-none hover:bg-sunken focus:bg-sunken"
             />
-            <div className="flex items-center gap-2 text-[11px] text-[#645E78]">
-              <span
-                className={`inline-flex items-center gap-1 font-medium ${
-                  syncStatus === "saving"
-                    ? "text-amber-700"
-                    : syncStatus === "offline"
-                    ? "text-rose-700"
-                    : "text-emerald-700"
-                }`}
-              >
-                {syncStatus === "saving" ? (
-                  <RefreshCw className="h-3 w-3 animate-spin" />
-                ) : (
-                  <Cloud className="h-3 w-3" />
-                )}
-                {syncStatus === "saving"
-                  ? "Syncing to server…"
-                  : syncStatus === "offline"
-                  ? "Local mode (backend offline)"
-                  : "Synced across Phone & PC"}
-              </span>
-              <span>·</span>
-              <span>Reveal: {currentReveal}</span>
-            </div>
+            <p
+              role="status"
+              className={`flex items-center gap-1.5 text-sm ${syncStatus === "offline" ? "font-medium text-rose-700" : "text-muted"}`}
+            >
+              {syncStatus === "saving" ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Cloud className="h-3.5 w-3.5" />}
+              {syncStatus === "saving"
+                ? "Saving…"
+                : syncStatus === "offline"
+                ? "Not saved, server unreachable"
+                : "Saved"}
+            </p>
           </div>
         </div>
 
-        {/* Center Preview Controls */}
-        <div className="flex items-center gap-2">
-          <div className="flex rounded-xl border border-[#E6DFD3] bg-[#FAF8F5] p-1">
-            <button
-              onClick={() => setPreviewMode("desktop")}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold cursor-pointer ${
-                previewMode === "desktop" ? "bg-white text-[#4C1D95] shadow-xs" : "text-[#645E78]"
-              }`}
-            >
-              <Monitor className="h-3.5 w-3.5" />
-              PC
-            </button>
-            <button
-              onClick={() => setPreviewMode("mobile")}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold cursor-pointer ${
-                previewMode === "mobile" ? "bg-white text-[#4C1D95] shadow-xs" : "text-[#645E78]"
-              }`}
-            >
-              <Smartphone className="h-3.5 w-3.5" />
-              Mobile
-            </button>
-          </div>
-
-          <div className="hidden items-center gap-1.5 rounded-xl border border-[#E6DFD3] bg-[#FAF8F5] px-3 py-1.5 text-xs sm:flex">
-            <span className="text-[#645E78]">Preview as:</span>
-            <input
-              type="text"
-              value={previewGuestName}
-              onChange={(e) => setPreviewGuestName(e.target.value)}
-              className="w-20 bg-transparent font-semibold text-[#4C1D95] outline-none"
-            />
-          </div>
-        </div>
-
-        {/* Actions */}
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={handleExportPng}
-            disabled={exporting}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[#E6DFD3] bg-white px-3.5 py-2 text-xs font-bold text-[#1E1B2E] hover:border-[#4C1D95] hover:text-[#4C1D95] cursor-pointer"
-          >
-            <Download className="h-3.5 w-3.5" />
-            {exporting ? "Exporting…" : "HD PNG"}
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" onClick={handleExportPng} disabled={exporting} className="btn btn-secondary">
+            <Download className="h-4 w-4" />
+            {exporting ? "Preparing…" : "Download"}
           </button>
-          <button
-            onClick={handlePublish}
-            className="rounded-xl border border-[#C6A15B] bg-[#F7EFE0] px-3.5 py-2 text-xs font-bold text-[#A6823F] hover:bg-[#efe2c7] cursor-pointer"
-          >
-            {event.status === "published" ? "Published ✓" : "Publish"}
+          <button type="button" onClick={handlePublish} aria-pressed={isPublished} className="btn btn-secondary">
+            {isPublished && <Check className="h-4 w-4 text-success" />}
+            {isPublished ? "Published" : "Publish"}
           </button>
-          <Link
-            to={`/events/${event.id}/share`}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#4C1D95] px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-[#3B1378]"
-          >
-            <Users className="h-3.5 w-3.5" />
-            Guests & Share
+          <Link to={`/events/${event.id}/share`} className="btn btn-primary">
+            <Users className="h-4 w-4" />
+            Invite guests
           </Link>
         </div>
       </div>
 
-      {/* 3-Pane Editor Workspace */}
       <div className="grid flex-1 lg:grid-cols-12">
         {/* LEFT PANE: Couple Photo + AI Assistant + Invitation Text + Sub-Event Schedule */}
-        <aside className="border-r border-[#E6DFD3] bg-white p-5 lg:col-span-3 space-y-6 overflow-y-auto max-h-[calc(100vh-132px)]">
+        <aside className="order-2 space-y-7 border-line bg-surface p-5 lg:order-1 lg:col-span-3 lg:max-h-[calc(100vh-138px)] lg:overflow-y-auto lg:border-r">
           {/* Couple Photo Uploader */}
-          <div className="rounded-2xl border border-[#E6DFD3] bg-[#FAF8F5] p-4">
+          <div>
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-[#1E1B2E]">
-                <ImagePlus className="h-3.5 w-3.5 text-[#A6823F]" />
-                Couple Photo / Crest
-              </div>
+              <h2 className="font-display text-base font-bold">Photo</h2>
               {designData.photoUrl && (
                 <button
                   type="button"
                   onClick={handleRemovePhoto}
-                  className="text-[11px] font-semibold text-rose-700 hover:underline cursor-pointer"
+                  className="text-xs font-semibold text-rose-700 hover:underline cursor-pointer"
                 >
                   Remove
                 </button>
@@ -312,6 +251,7 @@ export default function EditorPage() {
               onChange={handlePhotoUpload}
               className="hidden"
             />
+            {photoError && <p role="alert" className="mt-2 text-sm text-rose-700">{photoError}</p>}
 
             {designData.photoUrl ? (
               <div className="mt-3 space-y-2.5">
@@ -319,14 +259,14 @@ export default function EditorPage() {
                   <img
                     src={resolveAssetUrl(designData.photoUrl)}
                     alt="Uploaded couple"
-                    className="h-12 w-12 rounded-xl object-cover border border-[#C6A15B]"
+                    className="h-12 w-12 rounded-xl object-cover border border-accent"
                   />
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="rounded-lg border border-[#E6DFD3] bg-white px-3 py-1.5 text-xs font-semibold text-[#4C1D95] hover:bg-[#4C1D95]/5 cursor-pointer"
+                    className="rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-brand hover:bg-brand/5 cursor-pointer"
                   >
-                    {uploadingPhoto ? "Uploading…" : "Change Photo"}
+                    {uploadingPhoto ? "Uploading…" : "Change photo"}
                   </button>
                 </div>
                 <div className="grid grid-cols-3 gap-1.5">
@@ -340,10 +280,10 @@ export default function EditorPage() {
                           return d;
                         })
                       }
-                      className={`rounded-lg py-1.5 text-[10px] font-bold border cursor-pointer ${
+                      className={`rounded-lg py-1.5 text-xs font-bold border cursor-pointer ${
                         currentPhotoShape === shape.id
-                          ? "border-[#4C1D95] bg-[#4C1D95] text-white"
-                          : "border-[#E6DFD3] bg-white text-[#645E78]"
+                          ? "border-brand bg-brand text-on-brand"
+                          : "border-line bg-surface text-muted"
                       }`}
                     >
                       {shape.name}
@@ -356,47 +296,50 @@ export default function EditorPage() {
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={uploadingPhoto}
-                className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-[#C6A15B] bg-white py-3 text-xs font-semibold text-[#4C1D95] hover:bg-[#F7EFE0]/40 cursor-pointer"
+                className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-accent bg-surface py-3 text-xs font-semibold text-brand hover:bg-accent-soft/40 cursor-pointer"
               >
                 <ImagePlus className="h-4 w-4" />
-                {uploadingPhoto ? "Uploading photo…" : "Upload Photo (PNG/JPG)"}
+                {uploadingPhoto ? "Uploading…" : "Add a photo"}
               </button>
             )}
           </div>
 
-          {/* AI Editing Assistant */}
-          <div className="rounded-2xl border border-[#4C1D95]/20 bg-[#4C1D95]/5 p-4">
-            <div className="flex items-center gap-1.5 text-xs font-bold text-[#4C1D95]">
-              <Wand2 className="h-3.5 w-3.5" />
-              Mode 2 · AI Editing Assistant
-            </div>
+          {/* Describe-a-change assistant */}
+          <div>
+            <h2 className="flex items-center gap-2 font-display text-base font-bold">
+              <Wand2 className="h-4 w-4 text-brand" />
+              Describe a change
+            </h2>
             <div className="mt-2 flex gap-1.5">
               <input
                 type="text"
                 value={aiPrompt}
                 onChange={(e) => setAiPrompt(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && handleAiEdit()}
-                placeholder="e.g. Make it dark violet..."
-                className="w-full rounded-lg border border-[#E6DFD3] bg-white px-2.5 py-1.5 text-xs outline-none focus:border-[#4C1D95]"
+                aria-label="Describe a change"
+                placeholder="Make it emerald green"
+                className="w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs outline-none focus:border-brand"
               />
               <button
                 type="button"
+                disabled={aiBusy || !aiPrompt.trim()}
                 onClick={() => handleAiEdit()}
-                className="rounded-lg bg-[#4C1D95] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B1378] cursor-pointer"
+                className="btn btn-primary"
               >
-                Apply
+                {aiBusy ? "Working…" : "Apply"}
               </button>
             </div>
             {aiFeedback && (
-              <p className="mt-2 text-[11px] font-semibold text-emerald-700">{aiFeedback}</p>
+              <p className="mt-2 text-xs font-semibold text-emerald-700">{aiFeedback}</p>
             )}
             <div className="mt-2.5 flex flex-wrap gap-1.5">
               {AI_QUICK_PROMPTS.map((chip) => (
                 <button
                   key={chip}
                   type="button"
+                  disabled={aiBusy}
                   onClick={() => handleAiEdit(chip)}
-                  className="rounded-full border border-[#E6DFD3] bg-white px-2.5 py-1 text-[10px] font-medium text-[#1E1B2E] hover:border-[#4C1D95] hover:text-[#4C1D95] cursor-pointer"
+                  className="rounded-full border border-line bg-surface px-2.5 py-1 text-xs font-medium text-ink hover:border-brand hover:text-brand cursor-pointer"
                 >
                   {chip}
                 </button>
@@ -406,47 +349,48 @@ export default function EditorPage() {
 
           {/* Invitation Text Fields */}
           <div className="space-y-3">
-            <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#645E78]">
-              <FileText className="h-3.5 w-3.5 text-[#A6823F]" />
-              Invitation Text
-            </div>
+            <h2 className="font-display text-base font-bold">Wording</h2>
 
             {[
-              { key: "eyebrow", label: "Top Line" },
-              { key: "greeting", label: "Personalized Greeting (use {{guest_name}})" },
-              { key: "headline", label: "Couple / Event Headline" },
-              { key: "subtitle", label: "Invitation Message" },
-              { key: "dateLabel", label: "Event Date" },
-              { key: "timeLabel", label: "Event Time" },
-              { key: "venueName", label: "Venue Name" },
-              { key: "venueAddress", label: "Venue City / Address" },
-              { key: "footerNote", label: "Footer Note / Dress Code" },
+              { key: "eyebrow", label: "Top line" },
+              { key: "greeting", label: "Greeting ({{guest_name}} becomes their name)" },
+              { key: "headline", label: "Names or title" },
+              { key: "subtitle", label: "Message" },
+              { key: "dateLabel", label: "Date" },
+              { key: "timeLabel", label: "Time" },
+              { key: "venueName", label: "Venue" },
+              { key: "venueAddress", label: "Address" },
+              { key: "footerNote", label: "Footer note or dress code" },
+              { key: "hostContact", label: "Your phone number, for guests to call" },
             ].map(({ key, label }) => (
               <div key={key}>
-                <label className="block text-[11px] font-semibold text-[#645E78]">
+                <label htmlFor={`field-${key}`} className="field-label">
                   {label}
                 </label>
                 <input
+                  id={`field-${key}`}
                   type="text"
                   value={fields[key] || ""}
                   onChange={(e) => updateField(key, e.target.value)}
-                  className="mt-1 w-full rounded-xl border border-[#E6DFD3] bg-[#FAF8F5] px-3 py-2 text-xs font-medium text-[#1E1B2E] outline-none focus:border-[#4C1D95] focus:bg-white"
+                  className="field"
                 />
+                {key === "dateLabel" && !dateUnderstood && (
+                  <p className="mt-1.5 text-sm text-accent-ink">
+                    Write it like 15 February 2027 so the countdown and calendar link stay correct.
+                  </p>
+                )}
               </div>
             ))}
           </div>
 
           {/* Editable Event Schedule */}
-          <div className="space-y-3 border-t border-[#E6DFD3] pt-5">
+          <div className="space-y-3 border-t border-line pt-5">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#645E78]">
-                <CalendarPlus className="h-3.5 w-3.5 text-[#A6823F]" />
-                Event Schedule ({schedule.length})
-              </div>
+              <h2 className="font-display text-base font-bold">Schedule ({schedule.length})</h2>
               <button
                 type="button"
                 onClick={addScheduleItem}
-                className="rounded-lg bg-[#4C1D95]/10 px-2.5 py-1 text-[11px] font-bold text-[#4C1D95] hover:bg-[#4C1D95]/20 cursor-pointer"
+                className="rounded-lg bg-brand/10 px-2.5 py-1 text-xs font-bold text-brand hover:bg-brand/20 cursor-pointer"
               >
                 + Add
               </button>
@@ -455,21 +399,23 @@ export default function EditorPage() {
             {schedule.map((item, idx) => (
               <div
                 key={idx}
-                className="rounded-xl border border-[#E6DFD3] bg-[#FAF8F5] p-3 space-y-2"
+                className="rounded-xl border border-line bg-surface p-3 space-y-2"
               >
                 <div className="flex items-center justify-between gap-2">
                   <input
                     type="text"
                     value={item.name || ""}
                     onChange={(e) => updateScheduleItem(idx, "name", e.target.value)}
-                    placeholder="Event name (e.g. Mehendi)"
-                    className="w-full rounded-lg border border-[#E6DFD3] bg-white px-2.5 py-1.5 text-xs font-semibold outline-none focus:border-[#4C1D95]"
+                    aria-label="Event name"
+                    placeholder="Haldi ceremony"
+                    className="w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs font-semibold outline-none focus:border-brand"
                   />
                   <button
                     type="button"
                     onClick={() => removeScheduleItem(idx)}
+                    aria-label="Remove event"
                     title="Remove event"
-                    className="text-[#645E78] hover:text-rose-700 cursor-pointer"
+                    className="text-muted hover:text-rose-700 cursor-pointer"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
@@ -479,23 +425,26 @@ export default function EditorPage() {
                     type="text"
                     value={item.time || ""}
                     onChange={(e) => updateScheduleItem(idx, "time", e.target.value)}
-                    placeholder="14 Feb · 4 PM"
-                    className="rounded-lg border border-[#E6DFD3] bg-white px-2.5 py-1 text-[11px] outline-none focus:border-[#4C1D95]"
+                    aria-label="Time"
+                    placeholder="14 Feb, 4 PM"
+                    className="rounded-lg border border-line bg-surface px-2.5 py-1 text-xs outline-none focus:border-brand"
                   />
                   <input
                     type="text"
                     value={item.location || ""}
                     onChange={(e) => updateScheduleItem(idx, "location", e.target.value)}
-                    placeholder="Lawn / Hall"
-                    className="rounded-lg border border-[#E6DFD3] bg-white px-2.5 py-1 text-[11px] outline-none focus:border-[#4C1D95]"
+                    aria-label="Place"
+                    placeholder="Garden lawn"
+                    className="rounded-lg border border-line bg-surface px-2.5 py-1 text-xs outline-none focus:border-brand"
                   />
                 </div>
                 <div className="flex items-center justify-between gap-2 pt-0.5">
-                  <span className="text-[10px] font-semibold text-[#645E78]">Visible to:</span>
+                  <span className="text-sm text-muted">Shown to</span>
                   <select
+                    aria-label="Who sees this event"
                     value={item.audience || "all"}
                     onChange={(e) => updateScheduleItem(idx, "audience", e.target.value)}
-                    className="rounded-lg border border-[#E6DFD3] bg-white px-2 py-1 text-[10px] font-bold text-[#4C1D95] outline-none"
+                    className="rounded-lg border border-line bg-surface px-2 py-1 text-xs font-bold text-brand outline-none"
                   >
                     {SCHEDULE_AUDIENCES.map((aud) => (
                       <option key={aud.id} value={aud.id}>
@@ -510,45 +459,66 @@ export default function EditorPage() {
         </aside>
 
         {/* CENTER PANE: Live Canvas Preview */}
-        <main className="flex flex-col items-center justify-center p-6 sm:p-10 lg:col-span-6">
+        <main className="order-1 flex flex-col items-center p-5 sm:p-8 lg:order-2 lg:col-span-6">
+          <div className="mb-6 flex w-full max-w-[440px] flex-wrap items-center justify-between gap-3">
+            <label className="flex items-center gap-2 whitespace-nowrap text-sm">
+              <span className="text-muted">Preview for</span>
+              <input
+                type="text"
+                value={previewGuestName}
+                onChange={(e) => setPreviewGuestName(e.target.value)}
+                className="field w-28 py-1.5"
+              />
+            </label>
+            <div role="group" aria-label="Preview size" className="flex rounded-lg border border-line bg-surface p-1">
+              {[
+                { id: "desktop", label: "Card", icon: Monitor },
+                { id: "mobile", label: "Phone", icon: Smartphone },
+              ].map(({ id: modeId, label, icon: Icon }) => (
+                <button
+                  key={modeId}
+                  type="button"
+                  aria-pressed={previewMode === modeId}
+                  onClick={() => setPreviewMode(modeId)}
+                  className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium ${
+                    previewMode === modeId ? "bg-brand text-on-brand" : "text-muted"
+                  }`}
+                >
+                  <Icon className="h-4 w-4" />
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
           <div
             className={`transition-all duration-300 ${
               previewMode === "mobile"
-                ? "w-[320px] rounded-[2.6rem] border-[10px] border-[#1E1B2E] bg-[#FAF8F5] p-3 shadow-2xl"
+                ? "w-[320px] rounded-[2.6rem] border-[10px] border-ink bg-surface p-3 shadow-2xl"
                 : "w-full max-w-[440px]"
             }`}
           >
             {previewMode === "mobile" && (
-              <div className="mx-auto mb-3 h-1.5 w-16 rounded-full bg-[#1E1B2E]/20" />
+              <div className="mx-auto mb-3 h-1.5 w-16 rounded-full bg-ink/20" />
             )}
             <InvitationCard designData={designData} guestName={previewGuestName} />
           </div>
 
-          <div className="mt-5 flex flex-wrap items-center justify-center gap-3 text-xs text-[#645E78]">
-            <span className="inline-flex items-center gap-1 rounded-full bg-white px-3 py-1 border border-[#E6DFD3]">
-              <Sparkles className="h-3.5 w-3.5 text-[#A6823F]" />
-              Dynamic <code className="font-mono text-[#4C1D95]">{"{{guest_name}}"}</code> active
-            </span>
-            {eventGuests[0] && (
-              <Link
-                to={`/i/${eventGuests[0].token}`}
-                className="inline-flex items-center gap-1.5 rounded-full bg-[#4C1D95] px-3.5 py-1.5 font-semibold text-white hover:bg-[#3B1378]"
-              >
-                Preview Animated Guest Reveal
-                <ExternalLink className="h-3.5 w-3.5" />
-              </Link>
-            )}
-          </div>
+          {eventGuests[0] && (
+            <Link
+              to={`/i/${eventGuests[0].token}`}
+              className="mt-6 inline-flex items-center gap-2 text-sm font-semibold text-brand hover:underline"
+            >
+              See what {eventGuests[0].name.split(" ")[0]} will receive
+              <ExternalLink className="h-4 w-4" />
+            </Link>
+          )}
         </main>
 
         {/* RIGHT PANE: Reveal Animation, Music, Theme & Typography */}
-        <aside className="border-l border-[#E6DFD3] bg-white p-5 lg:col-span-3 space-y-6 overflow-y-auto max-h-[calc(100vh-132px)]">
+        <aside className="order-3 space-y-7 border-line bg-surface p-5 lg:col-span-3 lg:max-h-[calc(100vh-138px)] lg:overflow-y-auto lg:border-l">
           {/* Guest Reveal Animation Picker */}
           <div>
-            <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#645E78]">
-              <Sparkles className="h-3.5 w-3.5 text-[#A6823F]" />
-              Guest Entrance Animation
-            </div>
+            <h2 className="font-display text-base font-bold">How it opens</h2>
             <div className="mt-2.5 space-y-2">
               {REVEAL_STYLES.map((style) => {
                 const active = currentReveal === style.id;
@@ -564,15 +534,15 @@ export default function EditorPage() {
                     }
                     className={`w-full rounded-xl border p-2.5 text-left transition cursor-pointer ${
                       active
-                        ? "border-[#4C1D95] bg-[#4C1D95]/5"
-                        : "border-[#E6DFD3] bg-[#FAF8F5] hover:border-[#C6A15B]"
+                        ? "border-brand bg-brand/5"
+                        : "border-line bg-surface hover:border-accent"
                     }`}
                   >
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-[#1E1B2E]">{style.name}</span>
-                      {active && <Check className="h-4 w-4 text-[#4C1D95]" />}
+                      <span className="text-xs font-bold text-ink">{style.name}</span>
+                      {active && <Check className="h-4 w-4 text-brand" />}
                     </div>
-                    <p className="mt-0.5 text-[10px] leading-snug text-[#645E78]">
+                    <p className="mt-0.5 text-xs leading-snug text-muted">
                       {style.description}
                     </p>
                   </button>
@@ -583,10 +553,7 @@ export default function EditorPage() {
 
           {/* Background Music Picker */}
           <div>
-            <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#645E78]">
-              <Music className="h-3.5 w-3.5 text-[#A6823F]" />
-              Reveal Music
-            </div>
+            <h2 className="font-display text-base font-bold">Music</h2>
             <div className="mt-2.5 grid grid-cols-2 gap-2">
               {MUSIC_STYLES.map((m) => {
                 const active = currentMusic === m.id;
@@ -602,12 +569,12 @@ export default function EditorPage() {
                     }
                     className={`rounded-xl border p-2.5 text-left transition cursor-pointer ${
                       active
-                        ? "border-[#4C1D95] bg-[#4C1D95]/5"
-                        : "border-[#E6DFD3] bg-[#FAF8F5] hover:border-[#C6A15B]"
+                        ? "border-brand bg-brand/5"
+                        : "border-line bg-surface hover:border-accent"
                     }`}
                   >
-                    <p className="text-[11px] font-bold text-[#1E1B2E]">{m.name}</p>
-                    <p className="text-[10px] text-[#645E78]">{m.description}</p>
+                    <p className="text-xs font-bold text-ink">{m.name}</p>
+                    <p className="text-xs text-muted">{m.description}</p>
                   </button>
                 );
               })}
@@ -616,10 +583,7 @@ export default function EditorPage() {
 
           {/* Color Theme */}
           <div>
-            <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#645E78]">
-              <Palette className="h-3.5 w-3.5 text-[#A6823F]" />
-              Color Theme
-            </div>
+            <h2 className="font-display text-base font-bold">Colours</h2>
             <div className="mt-2.5 space-y-2">
               {Object.values(DESIGN_THEMES).map((theme) => {
                 const active = designData.themeId === theme.id;
@@ -635,8 +599,8 @@ export default function EditorPage() {
                     }
                     className={`flex w-full items-center justify-between rounded-xl border p-2.5 text-left transition cursor-pointer ${
                       active
-                        ? "border-[#4C1D95] bg-[#4C1D95]/5"
-                        : "border-[#E6DFD3] bg-[#FAF8F5] hover:border-[#C6A15B]"
+                        ? "border-brand bg-brand/5"
+                        : "border-line bg-surface hover:border-accent"
                     }`}
                   >
                     <div className="flex items-center gap-2.5">
@@ -649,11 +613,11 @@ export default function EditorPage() {
                           style={{ backgroundColor: theme.accentColor }}
                         />
                       </span>
-                      <span className="text-xs font-semibold text-[#1E1B2E]">
+                      <span className="text-xs font-semibold text-ink">
                         {theme.name}
                       </span>
                     </div>
-                    {active && <Check className="h-4 w-4 text-[#4C1D95]" />}
+                    {active && <Check className="h-4 w-4 text-brand" />}
                   </button>
                 );
               })}
@@ -662,10 +626,7 @@ export default function EditorPage() {
 
           {/* Typography */}
           <div>
-            <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#645E78]">
-              <Type className="h-3.5 w-3.5 text-[#A6823F]" />
-              Typography
-            </div>
+            <h2 className="font-display text-base font-bold">Lettering</h2>
             <div className="mt-2.5 space-y-2">
               {FONT_PAIRINGS.map((font) => {
                 const active = designData.fontId === font.id;
@@ -681,20 +642,20 @@ export default function EditorPage() {
                     }
                     className={`flex w-full items-center justify-between rounded-xl border px-3 py-2 text-left transition cursor-pointer ${
                       active
-                        ? "border-[#4C1D95] bg-[#4C1D95]/5"
-                        : "border-[#E6DFD3] bg-[#FAF8F5] hover:border-[#C6A15B]"
+                        ? "border-brand bg-brand/5"
+                        : "border-line bg-surface hover:border-accent"
                     }`}
                   >
                     <div>
                       <p
-                        className="text-base font-semibold text-[#1E1B2E]"
+                        className="text-base font-semibold text-ink"
                         style={{ fontFamily: font.family }}
                       >
                         {font.name}
                       </p>
-                      <p className="text-[10px] text-[#645E78]">{font.style}</p>
+                      <p className="text-xs text-muted">{font.style}</p>
                     </div>
-                    {active && <Check className="h-4 w-4 text-[#4C1D95]" />}
+                    {active && <Check className="h-4 w-4 text-brand" />}
                   </button>
                 );
               })}

@@ -1,166 +1,182 @@
 import React, { useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { Sparkles, Mail, Lock, User, ArrowRight } from "lucide-react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useInviteStore } from "../store/useInviteStore";
 import InvitationCard from "../components/InvitationCard";
 import { STARTER_TEMPLATES } from "@design-engine/index.js";
+import { inviteApi } from "../services/api";
 
 export default function AuthPage() {
+  const { state } = useLocation();
+  const navigate = useNavigate();
+  const { loginWithApi, registerWithApi } = useInviteStore();
+
   const [mode, setMode] = useState("login");
-  const [name, setName] = useState("Priya Deshmukh");
-  const [email, setEmail] = useState("priya@invitecraft.in");
-  const [password, setPassword] = useState("demo1234");
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [resetSentTo, setResetSentTo] = useState("");
+  const isLogin = mode === "login";
+  const isForgot = mode === "forgot";
 
-  const { loginWithApi, registerWithApi } = useInviteStore();
-  const navigate = useNavigate();
+  function switchMode(next) {
+    setMode(next);
+    setError("");
+    setResetSentTo("");
+  }
 
-  async function handleSubmit(e) {
+  async function handleForgot(e) {
     e.preventDefault();
     setError("");
     setSubmitting(true);
     try {
-      if (mode === "login") {
-        await loginWithApi({ email, password });
-      } else {
-        await registerWithApi({ name, email, password });
-      }
-      navigate("/dashboard");
+      await inviteApi.forgotPassword(email);
+      setResetSentTo(email);
     } catch (err) {
-      setError(err.message || "Authentication failed");
+      setError(err.message || "Could not send the reset link. Please try again.");
     } finally {
       setSubmitting(false);
     }
   }
 
-  return (
-    <div className="mx-auto grid min-h-[calc(100vh-65px)] max-w-6xl items-center gap-10 px-4 py-12 sm:px-6 lg:grid-cols-2">
-      <div className="mx-auto w-full max-w-md rounded-3xl border border-[#E6DFD3] bg-white p-8 shadow-sm">
-        <div className="flex items-center gap-2 text-[#4C1D95]">
-          <Sparkles className="h-5 w-5" />
-          <span className="text-xs font-bold uppercase tracking-widest">
-            InviteCraft Creator Studio
-          </span>
-        </div>
+  async function submit(action) {
+    setError("");
+    setSubmitting(true);
+    try {
+      await action();
+      navigate("/dashboard");
+    } catch (err) {
+      setError(err.message || "Could not sign in. Please try again.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
 
-        <h1 className="mt-3 font-invite-serif text-3xl font-bold text-[#1E1B2E]">
-          {mode === "login" ? "Welcome back" : "Create your free account"}
+  function handleSubmit(e) {
+    e.preventDefault();
+    submit(() => (isLogin ? loginWithApi({ email, password }) : registerWithApi({ name, email, password })));
+  }
+
+  return (
+    <div className="mx-auto grid max-w-6xl items-center gap-12 px-4 py-10 sm:px-6 lg:min-h-[calc(100vh-64px)] lg:grid-cols-2">
+      <div className="mx-auto w-full max-w-sm">
+        {isForgot ? (
+          <>
+            <h1 className="font-display text-3xl font-bold tracking-tight">Reset your password</h1>
+            <p className="mt-2 text-muted">Enter your account email and we&apos;ll send you a link to choose a new password.</p>
+            {error && (
+              <p role="alert" className="mt-5 rounded-lg bg-rose-50 px-3.5 py-3 text-sm font-medium text-rose-700">
+                {error}
+              </p>
+            )}
+            {resetSentTo ? (
+              <p role="status" className="mt-5 rounded-lg bg-accent-soft px-3.5 py-3 text-sm text-accent-ink">
+                If an account exists for {resetSentTo}, a reset link is on its way. It works for 1 hour, so check your
+                inbox and spam folder.
+              </p>
+            ) : (
+              <form onSubmit={handleForgot} className="mt-6 space-y-4">
+                <label className="block">
+                  <span className="field-label">Email</span>
+                  <input type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} className="field" />
+                </label>
+                <button type="submit" disabled={submitting} className="btn btn-primary min-h-12 w-full">
+                  {submitting ? "Sending…" : "Send reset link"}
+                </button>
+              </form>
+            )}
+            <p className="mt-6 text-sm text-muted">
+              Remembered it?{" "}
+              <button type="button" onClick={() => switchMode("login")} className="cursor-pointer font-semibold text-brand underline underline-offset-4">
+                Back to sign in
+              </button>
+            </p>
+          </>
+        ) : (
+          <>
+        <h1 className="font-display text-3xl font-bold tracking-tight">
+          {isLogin ? "Sign in" : "Create your account"}
         </h1>
-        <p className="mt-1 text-sm text-[#645E78]">
-          Start designing on your phone and refine seamlessly on PC.
+        <p className="mt-2 text-muted">
+          {isLogin ? "Pick up where you left off, on your phone or computer." : "Free for up to 25 guests."}
         </p>
 
-        <div className="mt-6 grid grid-cols-2 rounded-xl bg-[#F3EFE8] p-1">
-          <button
-            type="button"
-            onClick={() => {
-              setMode("login");
-              setError("");
-            }}
-            className={`rounded-lg py-2 text-xs font-semibold transition cursor-pointer ${
-              mode === "login" ? "bg-white text-[#4C1D95] shadow-sm" : "text-[#645E78]"
-            }`}
-          >
-            Sign In
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setMode("signup");
-              setError("");
-            }}
-            className={`rounded-lg py-2 text-xs font-semibold transition cursor-pointer ${
-              mode === "signup" ? "bg-white text-[#4C1D95] shadow-sm" : "text-[#645E78]"
-            }`}
-          >
-            Create Account
-          </button>
-        </div>
-
+        {state?.notice && !error && (
+          <p className="mt-5 rounded-lg bg-accent-soft px-3.5 py-3 text-sm text-accent-ink">{state.notice}</p>
+        )}
         {error && (
-          <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700">
+          <p role="alert" className="mt-5 rounded-lg bg-rose-50 px-3.5 py-3 text-sm font-medium text-rose-700">
             {error}
-          </div>
+          </p>
         )}
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
-          {mode === "signup" && (
-            <div>
-              <label className="block text-xs font-semibold text-[#1E1B2E]">Full Name</label>
-              <div className="mt-1.5 flex items-center gap-2 rounded-xl border border-[#E6DFD3] bg-[#FAF8F5] px-3 py-2.5 focus-within:border-[#4C1D95]">
-                <User className="h-4 w-4 text-[#645E78]" />
-                <input
-                  type="text"
-                  required
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  className="w-full bg-transparent text-sm outline-none"
-                  placeholder="Priya Deshmukh"
-                />
-              </div>
-            </div>
+          {!isLogin && (
+            <label className="block">
+              <span className="field-label">Full name</span>
+              <input type="text" required autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} className="field" />
+            </label>
           )}
-
-          <div>
-            <label className="block text-xs font-semibold text-[#1E1B2E]">Email Address</label>
-            <div className="mt-1.5 flex items-center gap-2 rounded-xl border border-[#E6DFD3] bg-[#FAF8F5] px-3 py-2.5 focus-within:border-[#4C1D95]">
-              <Mail className="h-4 w-4 text-[#645E78]" />
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="w-full bg-transparent text-sm outline-none"
-                placeholder="you@example.com"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-[#1E1B2E]">Password</label>
-            <div className="mt-1.5 flex items-center gap-2 rounded-xl border border-[#E6DFD3] bg-[#FAF8F5] px-3 py-2.5 focus-within:border-[#4C1D95]">
-              <Lock className="h-4 w-4 text-[#645E78]" />
-              <input
-                type="password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="w-full bg-transparent text-sm outline-none"
-                placeholder="••••••••"
-              />
-            </div>
-          </div>
-
-          <button
-            type="submit"
-            disabled={submitting}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#4C1D95] py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-[#3B1378] disabled:opacity-60 cursor-pointer"
-          >
-            {submitting
-              ? "Authenticating…"
-              : mode === "login"
-              ? "Sign In to Studio"
-              : "Create Free Account"}
-            <ArrowRight className="h-4 w-4" />
+          <label className="block">
+            <span className="field-label">Email</span>
+            <input type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} className="field" />
+          </label>
+          <label className="block">
+            <span className="flex items-baseline justify-between">
+              <span className="field-label">Password</span>
+              {isLogin && (
+                <button
+                  type="button"
+                  onClick={() => switchMode("forgot")}
+                  className="cursor-pointer text-sm font-medium text-brand underline underline-offset-4"
+                >
+                  Forgot password?
+                </button>
+              )}
+            </span>
+            <input
+              type="password"
+              required
+              autoComplete={isLogin ? "current-password" : "new-password"}
+              minLength={isLogin ? undefined : 8}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="field"
+            />
+          </label>
+          <button type="submit" disabled={submitting} className="btn btn-primary min-h-12 w-full">
+            {submitting ? "Please wait…" : isLogin ? "Sign in" : "Create account"}
           </button>
         </form>
 
-        <p className="mt-5 text-center text-xs text-[#645E78]">
-          Demo account pre-filled (<code className="font-mono">priya@invitecraft.in / demo1234</code>) — connected to real JWT auth.
+        {isLogin && (
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={() => submit(() => loginWithApi({ email: "priya@invitecraft.in", password: "demo1234" }))}
+            className="btn btn-secondary mt-3 min-h-12 w-full"
+          >
+            Use the demo account
+          </button>
+        )}
+
+        <p className="mt-6 text-sm text-muted">
+          {isLogin ? "New here?" : "Already have an account?"}{" "}
+          <button
+            type="button"
+            onClick={() => switchMode(isLogin ? "signup" : "login")}
+            className="cursor-pointer font-semibold text-brand underline underline-offset-4"
+          >
+            {isLogin ? "Create an account" : "Sign in"}
+          </button>
         </p>
+          </>
+        )}
       </div>
 
-      <div className="hidden lg:flex flex-col items-center">
-        <div className="w-full max-w-xs">
-          <InvitationCard
-            designData={STARTER_TEMPLATES[1].designData}
-            guestName="Sneha"
-          />
-        </div>
-        <p className="mt-4 text-xs text-[#645E78]">
-          Live backend sync · Mobile + PC + Personalized Web Links
-        </p>
+      <div className="hidden rounded-2xl bg-night p-12 lg:block">
+        <InvitationCard designData={STARTER_TEMPLATES[3].designData} guestName="Sneha" className="mx-auto max-w-sm" />
       </div>
     </div>
   );
