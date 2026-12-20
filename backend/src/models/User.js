@@ -18,6 +18,10 @@ const userSchema = new mongoose.Schema(
     subscription: {
       plan: { type: String, enum: ["free", "basic", "premium", "wedding"], default: "free" },
       expiresAt: { type: Date, default: null },
+      // Kept so a payment can be traced later
+      updatedAt: { type: String, default: null },
+      lastOrderId: { type: String, default: null },
+      lastPaymentId: { type: String, default: null },
     },
   },
   { timestamps: true }

@@ -17,16 +17,94 @@ import {
 import { SUBSCRIPTION_PLANS } from "../../../packages/shared-types/index.js";
 import { store, persistStore } from "../services/dataService.js";
 import { generateOrEditWithAi } from "../services/aiService.js";
-import { createCheckoutOrder, verifyCheckoutSignature } from "../services/billingService.js";
+import { createCheckoutOrder, orderMatchesPurchase, verifyCheckoutSignature } from "../services/billingService.js";
 import { storeImageDataUrl } from "../services/mediaService.js";
 import { sendPasswordResetEmail, sendVerificationEmail } from "../services/mailService.js";
-import { generateInviteToken, hashToken, signAccessToken } from "../utils/tokens.js";
+import { DEMO_USER_ID, demoAccountEnabled, generateInviteToken, hashToken, signAccessToken } from "../utils/tokens.js";
 import { requireAuth, resolveUser } from "../middleware/auth.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UPLOADS_DIR = process.env.UPLOADS_DIR || path.resolve(__dirname, "../../uploads");
 
 const router = express.Router();
+
+// Express 4 doesn't catch errors from async handlers: without this, one bad request
+// would stop the whole server. Errors go to the handler in app.js instead.
+for (const method of ["get", "post", "patch", "delete"]) {
+  const register = router[method].bind(router);
+  router[method] = (routePath, ...handlers) =>
+    register(
+      routePath,
+      ...handlers.map((handler) => (req, res, next) => {
+        try {
+          return Promise.resolve(handler(req, res, next)).catch(next);
+        } catch (err) {
+          return next(err);
+        }
+      })
+    );
+}
+
+// AI calls and photo uploads cost money, so each visitor gets a fair share
+const aiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 40,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: "That's a lot of AI edits. Please wait a few minutes and try again." },
+});
+
+const uploadLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: "Too many photos at once. Please wait a few minutes and try again." },
+});
+
+// Slows down guessing of phone numbers and PINs. Only wrong answers count, because
+// many guests may share one Wi-Fi address at a venue.
+const guestLookupLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  // Counted per invitation, so one guest's typos can't block others on the same network
+  keyGenerator: (req) => `${req.ip}|${req.params.token || "event"}`,
+  skipSuccessfulRequests: true,
+  requestWasSuccessful: (req, res) => res.statusCode < 400 && !res.locals.wrongCode,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: "Too many tries. Please wait a few minutes and try again." },
+});
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+// Every screen reads designData.fields, so a design without it must never be stored
+function isValidDesign(designData) {
+  return (
+    isPlainObject(designData) &&
+    isPlainObject(designData.fields) &&
+    (designData.schedule === undefined || Array.isArray(designData.schedule))
+  );
+}
+
+const INVALID_DESIGN = { success: false, message: "This invitation design is not valid." };
+const SAMPLE_EVENT_ID = "evt-rahul-priya";
+const EVENT_TYPES = ["wedding", "engagement", "birthday", "reception", "housewarming", "other"];
+
+const EVENT_FIELD_CHECKS = {
+  title: (v) => typeof v === "string",
+  eventType: (v) => EVENT_TYPES.includes(v),
+  designData: isValidDesign,
+  venue: isPlainObject,
+  eventDate: (v) => typeof v === "string",
+  status: (v) => v === "draft" || v === "published",
+  hosts: isPlainObject,
+  accessMode: (v) => v === "private" || v === "public",
+  privateLockEnabled: (v) => typeof v === "boolean",
+  privatePin: (v) => typeof v === "string" && v.length <= 8,
+};
 
 function computeEventStats(eventId) {
   const guests = store.guests.filter((g) => g.eventId === eventId);
@@ -171,16 +249,18 @@ router.post("/auth/register", authLimiter, async (req, res) => {
   }
 
   const normalizedEmail = String(email).toLowerCase().trim();
+  const passwordHash = await bcrypt.hash(String(password), 10);
+  // Checked after hashing, so two sign-ups at the same moment can't both pass
   const exists = store.users.find((u) => u.email === normalizedEmail);
   if (exists) {
     return res.status(409).json({ success: false, message: "An account with this email already exists." });
   }
 
   const user = {
-    id: `user-${Date.now()}`,
+    id: `user-${Date.now()}-${crypto.randomBytes(4).toString("hex")}`,
     name: String(name).trim(),
     email: normalizedEmail,
-    passwordHash: await bcrypt.hash(String(password), 10),
+    passwordHash,
     emailVerified: false,
     role: "user",
     subscription: { plan: "free", expiresAt: null },
@@ -199,7 +279,7 @@ router.post("/auth/login", authLimiter, async (req, res) => {
   const normalizedEmail = String(email || "").toLowerCase().trim();
   const user = store.users.find((u) => u.email === normalizedEmail);
 
-  if (!user) {
+  if (!user || (user.id === DEMO_USER_ID && !demoAccountEnabled())) {
     return res.status(401).json({ success: false, message: "Invalid email or password." });
   }
 
@@ -315,7 +395,7 @@ router.post("/billing/create-order", resolveUser, async (req, res) => {
   }
 });
 
-router.post("/billing/verify", resolveUser, (req, res) => {
+router.post("/billing/verify", resolveUser, async (req, res) => {
   const { planId, orderId, paymentId = "pay_upi_sandbox", signature = "" } = req.body || {};
   const plan = SUBSCRIPTION_PLANS.find((p) => p.id === planId && p.priceInr > 0);
   if (!plan) {
@@ -329,6 +409,17 @@ router.post("/billing/verify", resolveUser, (req, res) => {
   const user = store.users.find((u) => u.id === req.user.sub);
   if (!user) {
     return res.status(404).json({ success: false, message: "User account not found." });
+  }
+
+  let orderMatches;
+  try {
+    orderMatches = await orderMatchesPurchase({ orderId, userId: user.id, plan });
+  } catch (err) {
+    console.error("[InviteCraft Billing] Order check failed:", err.message);
+    return res.status(502).json({ success: false, message: "We couldn't confirm the payment yet. Please try again in a minute." });
+  }
+  if (!orderMatches) {
+    return res.status(400).json({ success: false, message: "This payment is for a different plan or account." });
   }
 
   user.subscription = {
@@ -365,6 +456,10 @@ router.get("/templates", (req, res) => {
 });
 
 // --- Events (Scoped per User) ---
+function aiLimiterForPrompts(req, res, next) {
+  return String(req.body?.prompt || "").trim() ? aiLimiter(req, res, next) : next();
+}
+
 router.get("/events", resolveUser, (req, res) => {
   const ownedEvents = store.events.filter((evt) => evt.ownerId === req.user.sub);
   const ownedIds = new Set(ownedEvents.map((e) => e.id));
@@ -377,7 +472,7 @@ router.get("/events", resolveUser, (req, res) => {
   return res.json({ success: true, events: enriched, guests });
 });
 
-router.post("/events", resolveUser, async (req, res) => {
+router.post("/events", resolveUser, aiLimiterForPrompts, async (req, res) => {
   const {
     title,
     eventType,
@@ -387,6 +482,8 @@ router.post("/events", resolveUser, async (req, res) => {
     venue,
     eventDate,
   } = req.body || {};
+
+  if (designData && !isValidDesign(designData)) return res.status(400).json(INVALID_DESIGN);
 
   const template = STARTER_TEMPLATES.find((t) => t.id === templateId) || STARTER_TEMPLATES[0];
   let resolvedDesign = designData
@@ -400,12 +497,12 @@ router.post("/events", resolveUser, async (req, res) => {
     aiProvider = aiResult.provider;
   }
 
-  const category = eventType || template.category;
+  const category = EVENT_TYPES.includes(eventType) ? eventType : template.category;
   const resolvedTitle =
-    title ||
+    (typeof title === "string" && title.trim()) ||
     `${resolvedDesign.fields.headline} — ${category[0].toUpperCase()}${category.slice(1)}`;
   const event = {
-    id: `evt-${Date.now()}`,
+    id: `evt-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`,
     slug: makeUniqueSlug(resolvedDesign.fields.headline || resolvedTitle),
     ownerId: req.user.sub,
     eventType: category,
@@ -415,10 +512,10 @@ router.post("/events", resolveUser, async (req, res) => {
     privatePin: String(req.body?.privatePin || "").slice(0, 8),
     hosts: { primaryName: "", secondaryName: "" },
     eventDate:
-      eventDate ||
+      (typeof eventDate === "string" && eventDate) ||
       parseEventDate(resolvedDesign.fields.dateLabel, resolvedDesign.fields.timeLabel) ||
       "2027-05-20T19:00:00+05:30",
-    venue: venue || {
+    venue: isPlainObject(venue) ? venue : {
       name: resolvedDesign.fields.venueName,
       address: resolvedDesign.fields.venueAddress,
       mapsUrl: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
@@ -469,6 +566,12 @@ router.patch("/events/:id", resolveUser, (req, res) => {
     "privateLockEnabled",
     "privatePin",
   ];
+  for (const key of allowed) {
+    const value = req.body?.[key];
+    if (value !== undefined && !EVENT_FIELD_CHECKS[key](value)) {
+      return res.status(400).json({ success: false, message: `The value for "${key}" is not valid.` });
+    }
+  }
   const previousFields = { ...(event.designData?.fields || {}) };
   for (const key of allowed) {
     if (req.body && req.body[key] !== undefined) {
@@ -769,7 +872,7 @@ router.get("/public/events/:slug", (req, res) => {
   });
 });
 
-router.post("/public/events/:slug/access", (req, res) => {
+router.post("/public/events/:slug/access", guestLookupLimiter, (req, res) => {
   const slug = String(req.params.slug || "").toLowerCase().trim();
   const event = store.events.find((e) => e.slug === slug || e.id === slug);
   if (!event) {
@@ -843,11 +946,12 @@ router.post("/public/events/:slug/access", (req, res) => {
 });
 
 // --- AI Design Generator & Editing Assistant ---
-router.post("/ai/generate", resolveUser, async (req, res) => {
+router.post("/ai/generate", resolveUser, aiLimiter, async (req, res) => {
   const { templateId = "tpl-royal-wedding", prompt = "", designData } = req.body || {};
   if (!String(prompt || "").trim()) {
     return res.status(400).json({ success: false, message: "prompt is required." });
   }
+  if (designData && !isValidDesign(designData)) return res.status(400).json(INVALID_DESIGN);
 
   const template = STARTER_TEMPLATES.find((t) => t.id === templateId) || STARTER_TEMPLATES[0];
   const base = designData
@@ -863,11 +967,12 @@ router.post("/ai/generate", resolveUser, async (req, res) => {
   });
 });
 
-router.post("/ai/edit", resolveUser, async (req, res) => {
+router.post("/ai/edit", resolveUser, aiLimiter, async (req, res) => {
   const { designData, prompt, eventId } = req.body || {};
   if (!designData || !prompt) {
     return res.status(400).json({ success: false, message: "designData and prompt are required." });
   }
+  if (!isValidDesign(designData)) return res.status(400).json(INVALID_DESIGN);
 
   const { designData: updated, provider } = await generateOrEditWithAi(designData, prompt);
   if (eventId) {
@@ -901,7 +1006,7 @@ function isCodeValidForGuest(event, guest, suppliedCode = "") {
   return false;
 }
 
-router.get("/public/invites/:token", (req, res) => {
+router.get("/public/invites/:token", guestLookupLimiter, (req, res) => {
   const tokenHash = hashToken(req.params.token);
   const link = store.links.find((l) => l.tokenHash === tokenHash && l.status === "active");
   if (!link) {
@@ -916,6 +1021,7 @@ router.get("/public/invites/:token", (req, res) => {
 
   const suppliedCode = String(req.query.verify || "");
   if (event.privateLockEnabled && !isCodeValidForGuest(event, guest, suppliedCode)) {
+    if (suppliedCode) res.locals.wrongCode = true;
     const hasPhone = normalizePhone(guest.phone).length >= 4;
     return res.json({
       success: true,
@@ -981,7 +1087,7 @@ router.get("/public/invites/:token", (req, res) => {
   });
 });
 
-router.post("/public/invites/:token/verify", (req, res) => {
+router.post("/public/invites/:token/verify", guestLookupLimiter, (req, res) => {
   const tokenHash = hashToken(req.params.token);
   const link = store.links.find((l) => l.tokenHash === tokenHash && l.status === "active");
   if (!link) {
@@ -1004,7 +1110,7 @@ router.post("/public/invites/:token/verify", (req, res) => {
   return res.json({ success: true, verified: true });
 });
 
-router.post("/public/invites/:token/rsvp", (req, res) => {
+router.post("/public/invites/:token/rsvp", guestLookupLimiter, (req, res) => {
   const tokenHash = hashToken(req.params.token);
   const link = store.links.find((l) => l.tokenHash === tokenHash && l.status === "active");
   if (!link) {
@@ -1030,7 +1136,8 @@ router.post("/public/invites/:token/rsvp", (req, res) => {
   guest.rsvp = {
     status,
     guestCount: Math.max(1, Math.min(maxSeats, Number(guestCount) || 1)),
-    message: String(message).slice(0, 300),
+    message:
+      event.id === SAMPLE_EVENT_ID && !demoAccountEnabled() ? "" : String(message).slice(0, 300),
     respondedAt: new Date().toISOString(),
     passCode:
       status === "accepted"
@@ -1042,7 +1149,7 @@ router.post("/public/invites/:token/rsvp", (req, res) => {
   return res.json({ success: true, rsvp: guest.rsvp });
 });
 
-router.post("/public/invites/:token/photos", async (req, res) => {
+router.post("/public/invites/:token/photos", uploadLimiter, async (req, res) => {
   const tokenHash = hashToken(req.params.token);
   const link = store.links.find((l) => l.tokenHash === tokenHash && l.status === "active");
   if (!link) {
@@ -1056,6 +1163,11 @@ router.post("/public/invites/:token/photos", async (req, res) => {
   }
   if (event.privateLockEnabled && !isCodeValidForGuest(event, guest, req.body?.verify)) {
     return res.status(403).json({ success: false, message: "Please unlock this invitation first." });
+  }
+
+  // Nobody moderates the sample invitation linked from the public home page
+  if (event.id === SAMPLE_EVENT_ID && !demoAccountEnabled()) {
+    return res.status(403).json({ success: false, message: "Photos are turned off on the sample invitation." });
   }
 
   try {
@@ -1077,7 +1189,7 @@ router.post("/public/invites/:token/photos", async (req, res) => {
 });
 
 // --- Media Uploads (Couple Photo / Crest) ---
-router.post("/uploads/image", resolveUser, async (req, res) => {
+router.post("/uploads/image", resolveUser, uploadLimiter, async (req, res) => {
   try {
     const saved = await storeImageDataUrl(req.body?.dataUrl, "couple", UPLOADS_DIR);
     return res.status(201).json({

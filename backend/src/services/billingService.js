@@ -1,6 +1,11 @@
 import crypto from "crypto";
 import { SUBSCRIPTION_PLANS } from "../../../packages/shared-types/index.js";
 
+// Test checkout gives the plan away for free, so production never falls back to it by accident
+function sandboxAllowed() {
+  return process.env.NODE_ENV !== "production" || process.env.ALLOW_SANDBOX_BILLING === "true";
+}
+
 export async function createCheckoutOrder(planId, userId) {
   const plan = SUBSCRIPTION_PLANS.find((p) => p.id === planId && p.priceInr > 0);
   if (!plan) {
@@ -14,6 +19,11 @@ export async function createCheckoutOrder(planId, userId) {
   const amountPaise = plan.priceInr * 100;
 
   if (!keyId || !keySecret) {
+    if (!sandboxAllowed()) {
+      const err = new Error("Paid plans aren't available yet. Please check back soon.");
+      err.statusCode = 503;
+      throw err;
+    }
     return {
       mode: "sandbox",
       orderId: `order_demo_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`,
@@ -26,6 +36,7 @@ export async function createCheckoutOrder(planId, userId) {
   const auth = Buffer.from(`${keyId}:${keySecret}`).toString("base64");
   const res = await fetch("https://api.razorpay.com/v1/orders", {
     method: "POST",
+    signal: AbortSignal.timeout(15_000),
     headers: {
       Authorization: `Basic ${auth}`,
       "Content-Type": "application/json",
@@ -40,7 +51,10 @@ export async function createCheckoutOrder(planId, userId) {
 
   if (!res.ok) {
     const errBody = await res.text().catch(() => "");
-    throw new Error(`Razorpay order creation failed (${res.status}): ${errBody}`);
+    console.error(`[InviteCraft Billing] Razorpay order creation failed (${res.status}): ${errBody.slice(0, 300)}`);
+    const err = new Error("We couldn't start the payment. Please try again in a minute.");
+    err.statusCode = 502;
+    throw err;
   }
 
   const order = await res.json();
@@ -61,7 +75,7 @@ export function verifyCheckoutSignature({ orderId, paymentId, signature }) {
 
   // Only allow demo orders when live Razorpay credentials are NOT configured
   if (!keyId || !keySecret) {
-    return String(orderId).startsWith("order_demo_");
+    return sandboxAllowed() && String(orderId).startsWith("order_demo_");
   }
 
   if (!paymentId || !signature || String(orderId).startsWith("order_demo_")) {
@@ -76,4 +90,28 @@ export function verifyCheckoutSignature({ orderId, paymentId, signature }) {
   const a = Buffer.from(expected);
   const b = Buffer.from(String(signature));
   return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+// The signature only proves that *an* order was paid. Ask Razorpay which plan and which
+// user the order was for, so a ₹99 payment can't be used to claim the ₹599 plan.
+export async function orderMatchesPurchase({ orderId, userId, plan }) {
+  const keyId = process.env.RAZORPAY_KEY_ID?.trim();
+  const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
+  if (!keyId || !keySecret) return true; // sandbox order, already checked
+
+  const res = await fetch(`https://api.razorpay.com/v1/orders/${encodeURIComponent(orderId)}`, {
+    signal: AbortSignal.timeout(15_000),
+    headers: { Authorization: `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString("base64")}` },
+  });
+  if (!res.ok) {
+    const err = new Error("We couldn't confirm the payment with Razorpay. Please try again in a minute.");
+    err.statusCode = 502;
+    throw err;
+  }
+  const order = await res.json();
+  return (
+    order.notes?.userId === userId &&
+    order.notes?.planId === plan.id &&
+    order.amount === plan.priceInr * 100
+  );
 }

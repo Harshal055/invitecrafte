@@ -40,6 +40,7 @@ export async function sendMail({ to, subject, html, text }) {
 
   const res = await fetch(RESEND_ENDPOINT, {
     method: "POST",
+    signal: AbortSignal.timeout(10_000),
     headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       from: process.env.MAIL_FROM?.trim() || "InviteCraft <onboarding@resend.dev>",

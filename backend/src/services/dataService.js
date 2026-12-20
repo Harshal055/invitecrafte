@@ -3,8 +3,8 @@ import path from "path";
 import { fileURLToPath } from "url";
 import bcrypt from "bcryptjs";
 import { STARTER_TEMPLATES } from "../../../packages/design-engine/index.js";
-import { hashToken } from "../utils/tokens.js";
-import { dbConnected } from "../config/db.js";
+import { demoAccountEnabled, hashToken } from "../utils/tokens.js";
+import { dbConnected, persistentStorageRequired } from "../config/db.js";
 import { User } from "../models/User.js";
 import { Event } from "../models/Event.js";
 import { Guest } from "../models/Guest.js";
@@ -16,6 +16,7 @@ const DB_FILE = path.join(DATA_DIR, "db.json");
 
 function createInitialSeed() {
   const demoPasswordHash = bcrypt.hashSync("demo1234", 8);
+  const withDemoAccount = demoAccountEnabled();
   const seededWedding = STARTER_TEMPLATES[0];
   const seededReception = STARTER_TEMPLATES[1];
 
@@ -120,7 +121,8 @@ function createInitialSeed() {
   }));
 
   return {
-    users: [
+    // The sample invitation on the home page is always created; its sign-in is not
+    users: !withDemoAccount ? [] : [
       {
         id: "user-demo-1",
         name: "Priya Deshmukh",
@@ -194,34 +196,92 @@ function stripMongoFields(doc) {
   return rest;
 }
 
-async function syncCollection(Model, items = []) {
-  const ids = items.map((item) => item.id).filter(Boolean);
-  await Model.deleteMany({ id: { $nin: ids } });
-  if (items.length > 0) {
-    await Model.bulkWrite(
-      items.map((item) => ({
-        updateOne: {
-          filter: { id: item.id },
-          update: { $set: stripMongoFields(item) },
-          upsert: true,
-        },
-      }))
-    );
+// What MongoDB holds for each collection, as far as this process knows (id -> JSON).
+// Only records that changed here are written, and only records this process knew about
+// and then removed are deleted. Another server using the same database (a deploy
+// overlapping the old one, for example) can therefore never wipe records we haven't seen.
+const COLLECTIONS = [
+  { key: "users", Model: User },
+  { key: "events", Model: Event },
+  { key: "guests", Model: Guest },
+  { key: "links", Model: InvitationLink },
+];
+const syncedState = new Map(COLLECTIONS.map(({ key }) => [key, new Map()]));
+
+function rememberSynced(key, items) {
+  syncedState.set(key, new Map(items.map((item) => [item.id, JSON.stringify(item)])));
+}
+
+function upsertOp(item) {
+  return {
+    updateOne: { filter: { id: item.id }, update: { $set: stripMongoFields(item) }, upsert: true },
+  };
+}
+
+async function syncCollection(key, Model, items = []) {
+  const known = syncedState.get(key);
+  const current = new Map(items.filter((i) => i.id).map((item) => [item.id, JSON.stringify(item)]));
+  const changed = [...current].filter(([id, json]) => known.get(id) !== json);
+  const removedIds = [...known.keys()].filter((id) => !current.has(id));
+
+  if (changed.length > 0) {
+    const ops = changed.map(([, json]) => upsertOp(JSON.parse(json)));
+    try {
+      await Model.bulkWrite(ops, { ordered: false });
+      for (const [id, json] of changed) known.set(id, json);
+    } catch {
+      // One bad record must not stop everyone else's data from being saved
+      for (let n = 0; n < changed.length; n += 1) {
+        const [id, json] = changed[n];
+        try {
+          await Model.bulkWrite([ops[n]]);
+          known.set(id, json);
+        } catch (err) {
+          console.error(`[InviteCraft DB] Could not save ${key}/${id}:`, err.message);
+        }
+      }
+    }
+  }
+  if (removedIds.length > 0) {
+    await Model.deleteMany({ id: { $in: removedIds } });
+    for (const id of removedIds) known.delete(id);
   }
 }
 
 async function syncStoreToMongo(data) {
   if (!dbConnected) return;
-  try {
-    await Promise.all([
-      syncCollection(User, data.users),
-      syncCollection(Event, data.events),
-      syncCollection(Guest, data.guests),
-      syncCollection(InvitationLink, data.links),
-    ]);
-  } catch (err) {
-    console.error("[InviteCraft DB] MongoDB sync error:", err.message);
+  for (const { key, Model } of COLLECTIONS) {
+    try {
+      await syncCollection(key, Model, data[key]);
+    } catch (err) {
+      console.error(`[InviteCraft DB] MongoDB sync error (${key}):`, err.message);
+    }
   }
+}
+
+// Saves run one at a time, so an older save can't land on top of a newer one
+let activeSync = null;
+let syncAgain = false;
+
+function queueMongoSync(data) {
+  if (activeSync) {
+    syncAgain = true;
+    return activeSync;
+  }
+  activeSync = (async () => {
+    do {
+      syncAgain = false;
+      await syncStoreToMongo(data);
+    } while (syncAgain);
+  })().finally(() => {
+    activeSync = null;
+  });
+  return activeSync;
+}
+
+// Waits for unsaved changes to reach MongoDB (used when the server is shutting down)
+export async function flushStore() {
+  if (dbConnected) await queueMongoSync(store);
 }
 
 function loadStore() {
@@ -317,7 +377,7 @@ export function persistStore(data = store) {
     console.error("[InviteCraft DB] Failed to persist db.json:", err.message);
   }
   if (dbConnected) {
-    syncStoreToMongo(data);
+    queueMongoSync(data);
   }
 }
 
@@ -337,12 +397,17 @@ export async function hydrateFromMongoIfConnected() {
       store.events = events.map(stripMongoFields);
       store.guests = guests.map(stripMongoFields);
       store.links = links.map(stripMongoFields);
+      for (const { key } of COLLECTIONS) rememberSynced(key, store[key]);
       console.log(`[InviteCraft DB] Hydrated ${store.events.length} events from MongoDB.`);
     } else {
-      await syncStoreToMongo(store);
+      await queueMongoSync(store);
       console.log("[InviteCraft DB] Seeded empty MongoDB cluster with initial demo data.");
     }
   } catch (err) {
+    // Running on without the real data would show people empty accounts
+    if (persistentStorageRequired()) {
+      throw new Error(`[InviteCraft DB] Could not load data from MongoDB: ${err.message}`);
+    }
     console.error("[InviteCraft DB] MongoDB hydration warning:", err.message);
   }
 }

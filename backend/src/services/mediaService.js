@@ -52,6 +52,7 @@ export async function storeImageDataUrl(dataUrl, prefix = "img", uploadsDir) {
       const privateKey = process.env.IMAGEKIT_PRIVATE_KEY.trim();
       const res = await fetch("https://upload.imagekit.io/api/v1/files/upload", {
         method: "POST",
+        signal: AbortSignal.timeout(30_000),
         headers: {
           Authorization: `Basic ${Buffer.from(`${privateKey}:`).toString("base64")}`,
         },

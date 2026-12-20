@@ -100,4 +100,18 @@ if (fs.existsSync(WEB_INDEX_HTML)) {
   });
 }
 
+// Unexpected errors: log the detail, tell the visitor something simple
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  const status = err.status || err.statusCode || 500;
+  if (status >= 500) console.error(`[InviteCraft API] ${req.method} ${req.path} failed:`, err);
+  const message =
+    status === 413
+      ? "That file is too large."
+      : status < 500
+      ? "The request wasn't valid."
+      : "Something went wrong. Please try again.";
+  return res.status(status).json({ success: false, message });
+});
+
 export default app;

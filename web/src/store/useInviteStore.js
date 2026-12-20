@@ -17,22 +17,71 @@ function randomToken() {
   return out;
 }
 
+// Visitors who haven't signed in can still make invitations. Their drafts live in
+// this browser until they sign in, then move to their account.
+const GUEST_USER = { id: "guest", name: "Guest", email: "", plan: "free" };
+const GUEST_DRAFTS_KEY = "invitecraft_guest_drafts";
+
+function hasToken() {
+  return Boolean(localStorage.getItem("invitecraft_token"));
+}
+
 function getSavedUser() {
   try {
     const raw = localStorage.getItem("invitecraft_user");
-    if (raw) return JSON.parse(raw);
+    if (raw && hasToken()) return JSON.parse(raw);
   } catch {}
+  return GUEST_USER;
+}
+
+export function loadGuestDrafts() {
+  try {
+    const list = JSON.parse(localStorage.getItem(GUEST_DRAFTS_KEY) || "[]");
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveGuestDrafts(events) {
+  try {
+    localStorage.setItem(GUEST_DRAFTS_KEY, JSON.stringify(events.filter((e) => e.isGuestDraft)));
+    return true;
+  } catch {
+    return false; // storage full (usually a large photo)
+  }
+}
+
+export function isGuestDraft(event) {
+  return Boolean(event?.isGuestDraft);
+}
+
+function buildLocalEvent(template, customPrompt = "") {
+  let designData = JSON.parse(JSON.stringify(template.designData));
+  if (customPrompt.trim()) {
+    designData = applyAiDesignInstruction(designData, customPrompt);
+  }
   return {
-    id: "user-demo-1",
-    name: "Priya Deshmukh",
-    email: "priya@invitecraft.in",
-    plan: "Premium",
+    id: `evt-${Date.now()}`,
+    eventType: template.category,
+    title: `${designData.fields.headline} — ${template.category}`,
+    eventDate: "2027-05-20T19:00:00+05:30",
+    venue: {
+      name: designData.fields.venueName,
+      address: designData.fields.venueAddress,
+      mapsUrl: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+        `${designData.fields.venueName} ${designData.fields.venueAddress}`
+      )}`,
+    },
+    templateId: template.id,
+    designData,
+    status: "draft",
   };
 }
 
 export const useInviteStore = create((set, get) => ({
   user: getSavedUser(),
-  isAuthenticated: Boolean(localStorage.getItem("invitecraft_token")),
+  isAuthenticated: hasToken(),
   templates: STARTER_TEMPLATES,
   events: [],
   guests: [],
@@ -42,6 +91,17 @@ export const useInviteStore = create((set, get) => ({
   error: null,
 
   syncFromServer: async () => {
+    if (!hasToken()) {
+      set({
+        events: loadGuestDrafts(),
+        guests: [],
+        loading: false,
+        hasLoaded: true,
+        syncStatus: "local",
+        error: null,
+      });
+      return;
+    }
     set({ loading: true, error: null });
     try {
       const data = await inviteApi.listEvents();
@@ -65,6 +125,7 @@ export const useInviteStore = create((set, get) => ({
       user: { ...data.user, plan: data.user.subscription?.plan || "Free" },
       isAuthenticated: true,
     });
+    await get().claimGuestDrafts();
     await get().syncFromServer();
     return data.user;
   },
@@ -77,6 +138,7 @@ export const useInviteStore = create((set, get) => ({
       user: { ...data.user, plan: data.user.subscription?.plan || "Free" },
       isAuthenticated: true,
     });
+    await get().claimGuestDrafts();
     await get().syncFromServer();
     return data.user;
   },
@@ -87,6 +149,7 @@ export const useInviteStore = create((set, get) => ({
     localStorage.setItem("invitecraft_token", token);
     localStorage.setItem("invitecraft_user", JSON.stringify(mergedUser));
     set({ user: mergedUser, isAuthenticated: true });
+    await get().claimGuestDrafts();
     await get().syncFromServer();
     return mergedUser;
   },
@@ -103,19 +166,62 @@ export const useInviteStore = create((set, get) => ({
   logout: () => {
     localStorage.removeItem("invitecraft_token");
     localStorage.removeItem("invitecraft_user");
-    set({
-      isAuthenticated: false,
-      user: {
-        id: "user-demo-1",
-        name: "Priya Deshmukh",
-        email: "priya@invitecraft.in",
-        plan: "Premium",
-      },
-    });
+    set({ isAuthenticated: false, user: GUEST_USER, events: [], guests: [] });
     get().syncFromServer();
   },
 
+  // Old draft id -> new id on the account, so the editor can follow a draft after sign-in
+  claimedDraftIds: {},
+
+  // Saves drafts made before signing in to the new account, then clears them from the browser
+  claimGuestDrafts: async () => {
+    const drafts = loadGuestDrafts();
+    if (drafts.length === 0) return {};
+    const idMap = {};
+    const left = [];
+    for (const draft of drafts) {
+      try {
+        const designData = JSON.parse(JSON.stringify(draft.designData));
+        if (designData.photoUrl?.startsWith("data:")) {
+          try {
+            const res = await inviteApi.uploadImage(designData.photoUrl);
+            designData.photoUrl = res.url;
+          } catch {
+            designData.photoUrl = "";
+          }
+        }
+        const { event } = await inviteApi.createEvent({
+          title: draft.title,
+          eventType: draft.eventType,
+          templateId: draft.templateId,
+          designData,
+        });
+        if (draft.status === "published") {
+          await inviteApi.updateEvent(event.id, { status: "published" }).catch(() => {});
+        }
+        idMap[draft.id] = event.id;
+      } catch {
+        left.push(draft);
+      }
+    }
+    try {
+      if (left.length) localStorage.setItem(GUEST_DRAFTS_KEY, JSON.stringify(left));
+      else localStorage.removeItem(GUEST_DRAFTS_KEY);
+    } catch {}
+    set((state) => ({ claimedDraftIds: { ...state.claimedDraftIds, ...idMap } }));
+    return idMap;
+  },
+
   createEventFromTemplate: async (templateId, customPrompt = "") => {
+    if (!hasToken()) {
+      const template =
+        get().templates.find((t) => t.id === templateId) || get().templates[0];
+      const draft = { ...buildLocalEvent(template, customPrompt), isGuestDraft: true };
+      const events = [draft, ...get().events.filter((e) => e.isGuestDraft)];
+      saveGuestDrafts(events);
+      set({ events, syncStatus: "local", hasLoaded: true });
+      return draft;
+    }
     set({ syncStatus: "saving" });
     try {
       const data = await inviteApi.createEvent({ templateId, prompt: customPrompt });
@@ -127,26 +233,7 @@ export const useInviteStore = create((set, get) => ({
     } catch {
       const template =
         get().templates.find((t) => t.id === templateId) || get().templates[0];
-      let designData = JSON.parse(JSON.stringify(template.designData));
-      if (customPrompt.trim()) {
-        designData = applyAiDesignInstruction(designData, customPrompt);
-      }
-      const fallbackEvent = {
-        id: `evt-${Date.now()}`,
-        eventType: template.category,
-        title: `${designData.fields.headline} — ${template.category}`,
-        eventDate: "2027-05-20T19:00:00+05:30",
-        venue: {
-          name: designData.fields.venueName,
-          address: designData.fields.venueAddress,
-          mapsUrl: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-            `${designData.fields.venueName} ${designData.fields.venueAddress}`
-          )}`,
-        },
-        templateId: template.id,
-        designData,
-        status: "draft",
-      };
+      const fallbackEvent = buildLocalEvent(template, customPrompt);
       set((state) => ({ events: [fallbackEvent, ...state.events], syncStatus: "offline" }));
       return fallbackEvent;
     }
@@ -177,6 +264,10 @@ export const useInviteStore = create((set, get) => ({
     }));
 
     if (!updatedEvent) return;
+    if (updatedEvent.isGuestDraft) {
+      set({ syncStatus: saveGuestDrafts(get().events) ? "local" : "local-full" });
+      return;
+    }
     clearTimeout(saveTimers.get(eventId));
     saveTimers.set(
       eventId,
@@ -207,6 +298,10 @@ export const useInviteStore = create((set, get) => ({
         evt.id === eventId ? { ...evt, ...meta, updatedAt: new Date().toISOString() } : evt
       ),
     }));
+    if (get().events.find((e) => e.id === eventId)?.isGuestDraft) {
+      set({ syncStatus: saveGuestDrafts(get().events) ? "local" : "local-full" });
+      return;
+    }
     // Batch quick edits (typing a title or PIN) so saves can't arrive out of order
     const key = `meta:${eventId}`;
     const pending = { ...pendingMeta.get(key), ...meta };
@@ -229,6 +324,10 @@ export const useInviteStore = create((set, get) => ({
   applyAiPromptToEvent: async (eventId, prompt) => {
     const evt = get().events.find((e) => e.id === eventId);
     if (!evt) return;
+    if (evt.isGuestDraft) {
+      get().updateEventDesign(eventId, (d) => applyAiDesignInstruction(d, prompt));
+      return;
+    }
     // The AI edit includes any unsaved typing, so a late autosave must not undo it
     clearTimeout(saveTimers.get(eventId));
     set({ syncStatus: "saving" });
@@ -358,10 +457,15 @@ export const useInviteStore = create((set, get) => ({
   },
 
   deleteEvent: async (eventId) => {
+    const wasDraft = get().events.find((e) => e.id === eventId)?.isGuestDraft;
     set((state) => ({
       events: state.events.filter((e) => e.id !== eventId),
       guests: state.guests.filter((g) => g.eventId !== eventId),
     }));
+    if (wasDraft) {
+      saveGuestDrafts(get().events);
+      return;
+    }
     try {
       await inviteApi.deleteEvent(eventId);
     } catch {}

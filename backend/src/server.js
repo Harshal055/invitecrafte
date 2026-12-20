@@ -1,7 +1,7 @@
 import "dotenv/config";
 import app from "./app.js";
 import { connectDatabase, persistentStorageRequired } from "./config/db.js";
-import { hydrateFromMongoIfConnected } from "./services/dataService.js";
+import { flushStore, hydrateFromMongoIfConnected } from "./services/dataService.js";
 import { imageKitConfigured } from "./services/mediaService.js";
 
 const PORT = process.env.PORT || 8081;
@@ -15,10 +15,24 @@ async function start() {
   }
   await connectDatabase();
   await hydrateFromMongoIfConnected();
-  app.listen(PORT, HOST, () => {
+  const server = app.listen(PORT, HOST, () => {
     console.log(`InviteCraft API running on http://localhost:${PORT} (LAN accessible)`);
     console.log(`Health check: http://localhost:${PORT}/api/health`);
   });
+
+  // Hosts send SIGTERM before replacing the server: finish requests and save first
+  let stopping = false;
+  const shutdown = async () => {
+    if (stopping) return;
+    stopping = true;
+    setTimeout(() => process.exit(0), 10_000).unref();
+    server.close();
+    server.closeIdleConnections?.();
+    await flushStore();
+    process.exit(0);
+  };
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
 }
 
 start().catch((err) => {

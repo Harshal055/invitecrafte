@@ -84,7 +84,7 @@ export default function AuthScreen() {
           </Text>
         </TouchableOpacity>
 
-        {mode === "login" && (
+        {__DEV__ && mode === "login" && (
           <TouchableOpacity
             onPress={() => {
               setEmail("priya@invitecraft.in");

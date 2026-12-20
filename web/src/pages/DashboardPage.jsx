@@ -67,7 +67,7 @@ export default function DashboardPage() {
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
       <div className="flex items-center justify-between gap-4">
         <h1 className="font-display text-3xl font-bold tracking-tight">
-          {user.name.split(" ")[0]}&apos;s events
+          {isAuthenticated ? <>{user.name.split(" ")[0]}&apos;s events</> : "Your invitations"}
         </h1>
         <button type="button" onClick={syncFromServer} className="btn btn-secondary">
           <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
@@ -77,6 +77,18 @@ export default function DashboardPage() {
 
       {isAuthenticated && user.emailVerified === false && (
         <VerifyEmailBanner email={user.email} onVerified={markEmailVerified} />
+      )}
+
+      {!isAuthenticated && (
+        <div role="status" className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-accent-soft px-4 py-3 text-sm text-accent-ink">
+          <p>
+            You&apos;re trying InviteCraft without an account. Your invitations are kept in this browser until you
+            sign in, then they move to your account.
+          </p>
+          <Link to="/auth" state={{ mode: "signup" }} className="btn btn-secondary">
+            Create free account
+          </Link>
+        </div>
       )}
 
       {error && (
@@ -158,13 +170,17 @@ export default function DashboardPage() {
                     <Pencil className="h-4 w-4" />
                     Edit
                   </Link>
-                  <Link to={`/events/${evt.id}/share`} className="btn btn-secondary flex-1">
-                    <Users className="h-4 w-4" />
-                    Guests
-                  </Link>
-                  <Link to={`/events/${evt.id}/checkin`} aria-label="Check-in" title="Check-in" className="btn-icon">
-                    <ScanLine className="h-4 w-4" />
-                  </Link>
+                  {!evt.isGuestDraft && (
+                    <>
+                      <Link to={`/events/${evt.id}/share`} className="btn btn-secondary flex-1">
+                        <Users className="h-4 w-4" />
+                        Guests
+                      </Link>
+                      <Link to={`/events/${evt.id}/checkin`} aria-label="Check-in" title="Check-in" className="btn-icon">
+                        <ScanLine className="h-4 w-4" />
+                      </Link>
+                    </>
+                  )}
                   {previewGuest && (
                     <Link to={`/i/${previewGuest.token}`} aria-label="View as guest" title="View as guest" className="btn-icon">
                       <ExternalLink className="h-4 w-4" />

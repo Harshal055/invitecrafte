@@ -10,7 +10,7 @@ export default function AuthPage() {
   const navigate = useNavigate();
   const { loginWithApi, registerWithApi } = useInviteStore();
 
-  const [mode, setMode] = useState("login");
+  const [mode, setMode] = useState(state?.mode === "signup" ? "signup" : "login");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -45,12 +45,26 @@ export default function AuthPage() {
     setSubmitting(true);
     try {
       await action();
-      navigate("/dashboard");
+      navigate(nextPathAfterSignIn());
     } catch (err) {
       setError(err.message || "Could not sign in. Please try again.");
     } finally {
       setSubmitting(false);
     }
+  }
+
+  // Sends visitors back to what they were making, now saved to their account
+  function nextPathAfterSignIn() {
+    const { claimedDraftIds, updateEventMeta } = useInviteStore.getState();
+    const newId = state?.draftId && claimedDraftIds[state.draftId];
+    if (newId) {
+      if (state.intent === "publish") updateEventMeta(newId, { status: "published" });
+      if (state.intent === "share") return `/events/${newId}/share`;
+      return `/editor/${newId}`;
+    }
+    const returnTo = state?.returnTo;
+    if (returnTo && returnTo.startsWith("/") && !returnTo.startsWith("/editor/") && returnTo !== "/auth") return returnTo;
+    return "/dashboard";
   }
 
   function handleSubmit(e) {
@@ -102,8 +116,10 @@ export default function AuthPage() {
           {isLogin ? "Pick up where you left off, on your phone or computer." : "Free for up to 25 guests."}
         </p>
 
-        {state?.notice && !error && (
-          <p className="mt-5 rounded-lg bg-accent-soft px-3.5 py-3 text-sm text-accent-ink">{state.notice}</p>
+        {(state?.notice || state?.draftId) && !error && (
+          <p className="mt-5 rounded-lg bg-accent-soft px-3.5 py-3 text-sm text-accent-ink">
+            {state.notice || "Your invitation will be saved to your account as soon as you're in."}
+          </p>
         )}
         {error && (
           <p role="alert" className="mt-5 rounded-lg bg-rose-50 px-3.5 py-3 text-sm font-medium text-rose-700">
@@ -150,7 +166,7 @@ export default function AuthPage() {
           </button>
         </form>
 
-        {isLogin && (
+        {import.meta.env.DEV && isLogin && (
           <button
             type="button"
             disabled={submitting}

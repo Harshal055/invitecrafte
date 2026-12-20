@@ -16,6 +16,40 @@ const VALID_AUDIENCES = SCHEDULE_AUDIENCES.map((a) => a.id);
 // Override with GEMINI_MODEL to pin a specific model; the default alias follows Google's newest Flash model
 const GEMINI_MODEL = () => process.env.GEMINI_MODEL?.trim() || "gemini-flash-latest";
 
+// Lighter model used when the main one is overloaded or slow, which happens at busy times
+const GEMINI_BACKUP_MODEL = "gemini-flash-lite-latest";
+const GEMINI_TIMEOUT_MS = 12_000;
+
+async function askGemini(apiKey, body) {
+  let lastError;
+  for (const model of new Set([GEMINI_MODEL(), GEMINI_BACKUP_MODEL])) {
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+        {
+          method: "POST",
+          signal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
+          headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+          body: JSON.stringify(body),
+        }
+      );
+      if (!res.ok) throw new Error(`Gemini HTTP ${res.status}`);
+      const payload = await res.json();
+      const rawText = payload?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!rawText) throw new Error("Empty Gemini response");
+      const parsed = JSON.parse(rawText);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("Gemini did not return a design");
+      }
+      return parsed;
+    } catch (err) {
+      lastError = err;
+      console.warn(`[InviteCraft AI] ${model} failed:`, err.message);
+    }
+  }
+  throw lastError;
+}
+
 export async function generateOrEditWithAi(baseDesignData, prompt = "") {
   const cleanPrompt = String(prompt || "").trim();
   if (!cleanPrompt) {
@@ -42,36 +76,23 @@ export async function generateOrEditWithAi(baseDesignData, prompt = "") {
   ].join(" ");
 
   try {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL()}:generateContent`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: systemPrompt }] },
-          contents: [
+    const parsed = await askGemini(apiKey, {
+      systemInstruction: { parts: [{ text: systemPrompt }] },
+      contents: [
+        {
+          role: "user",
+          parts: [
             {
-              role: "user",
-              parts: [
-                {
-                  text: `Current designData JSON:\n${JSON.stringify(baseDesignData)}\n\nCreator instruction: ${cleanPrompt}`,
-                },
-              ],
+              text: `Current designData JSON:\n${JSON.stringify(baseDesignData)}\n\nCreator instruction: ${cleanPrompt}`,
             },
           ],
-          generationConfig: {
-            temperature: 0.4,
-            responseMimeType: "application/json",
-          },
-        }),
-      }
-    );
-
-    if (!res.ok) throw new Error(`Gemini HTTP ${res.status}`);
-    const payload = await res.json();
-    const rawText = payload?.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!rawText) throw new Error("Empty Gemini response");
-    const parsed = JSON.parse(rawText);
+        },
+      ],
+      generationConfig: {
+        temperature: 0.4,
+        responseMimeType: "application/json",
+      },
+    });
 
     const merged = {
       ...baseDesignData,

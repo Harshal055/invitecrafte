@@ -33,6 +33,17 @@ function AppShell() {
     window.scrollTo(0, 0);
   }, [pathname]);
 
+  // Guest lists and check-in need an account
+  const isAuthenticated = useInviteStore((s) => s.isAuthenticated);
+  useEffect(() => {
+    if (!isAuthenticated && /^\/events\//.test(pathname)) {
+      navigate("/auth", {
+        replace: true,
+        state: { mode: "signup", notice: "Create a free account or sign in to add guests and send invitations." },
+      });
+    }
+  }, [isAuthenticated, pathname, navigate]);
+
   useEffect(() => {
     function handleExpired() {
       logout();
@@ -42,12 +53,13 @@ function AppShell() {
     return () => window.removeEventListener("invitecraft:session-expired", handleExpired);
   }, [logout, navigate]);
 
-  // Pages that only make sense when signed in send visitors to sign in.
-  // Public pages (home, pricing) stay put unless the visitor tried to save something.
+  // Visitors can try the dashboard, templates and editor without an account (drafts stay in
+  // the browser). Guest lists and check-in need an account, so those send visitors to sign in,
+  // as does trying to save anything to the server.
   useEffect(() => {
     function handleAuthRequired(e) {
       const path = window.location.pathname;
-      const creatorPage = /^\/(dashboard|templates|editor|events)(\/|$)/.test(path);
+      const creatorPage = /^\/events(\/|$)/.test(path);
       const triedToSave = e.detail?.method && e.detail.method !== "GET";
       if (path === "/auth" || (!creatorPage && !triedToSave)) return;
       navigate("/auth", { state: { notice: "Please sign in to continue." } });

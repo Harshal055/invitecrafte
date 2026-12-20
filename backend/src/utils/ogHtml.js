@@ -76,10 +76,10 @@ export function injectOgTagsIntoHtml(html, meta, canonicalUrl = "") {
     .filter(Boolean)
     .join("\n    ");
 
-  let out = html.replace(/<title>.*?<\/title>/is, `<title>${safeTitle}</title>`);
-  out = out.replace(/<!--\s*OG_META_START\s*-->[\s\S]*?<!--\s*OG_META_END\s*-->/i, ogBlock);
+  let out = html.replace(/<title>.*?<\/title>/is, () => `<title>${safeTitle}</title>`);
+  out = out.replace(/<!--\s*OG_META_START\s*-->[\s\S]*?<!--\s*OG_META_END\s*-->/i, () => ogBlock);
   if (!out.includes(`property="og:title"`)) {
-    out = out.replace("</head>", `    ${ogBlock}\n  </head>`);
+    out = out.replace("</head>", () => `    ${ogBlock}\n  </head>`);
   }
   return out;
 }
@@ -108,7 +108,7 @@ export function renderShareRedirectHtml(meta, redirectUrl) {
   </head>
   <body style="font-family:Georgia,serif;background:#FAF8F5;color:#1E1B2E;display:flex;align-items:center;justify-content:center;min-height:100vh;">
     <p>Opening your invitation… <a href="${safeRedirect}">Continue</a></p>
-    <script>window.location.replace(${JSON.stringify(redirectUrl)});</script>
+    <script>window.location.replace(${JSON.stringify(redirectUrl).replace(/</g, "\\u003c")});</script>
   </body>
 </html>`;
 }

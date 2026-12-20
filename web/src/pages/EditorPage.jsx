@@ -23,7 +23,8 @@ import {
   SCHEDULE_AUDIENCES,
   parseEventDate,
 } from "@design-engine/index.js";
-import { useInviteStore } from "../store/useInviteStore";
+import { useInviteStore, isGuestDraft } from "../store/useInviteStore";
+import SignInPrompt from "../components/SignInPrompt";
 import { inviteApi, resolveAssetUrl } from "../services/api";
 import { exportInvitationToPng } from "../utils/exportCardPng";
 import InvitationCard from "../components/InvitationCard";
@@ -70,6 +71,7 @@ export default function EditorPage() {
   const [exporting, setExporting] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
   const [photoError, setPhotoError] = useState("");
+  const [signInReason, setSignInReason] = useState(null);
 
   if (!event) {
     return (
@@ -78,6 +80,8 @@ export default function EditorPage() {
   }
 
   const { designData } = event;
+  // Made by a visitor who hasn't signed in: kept in this browser until they do
+  const isDraftOnly = isGuestDraft(event);
   const fields = designData.fields;
   const isPublished = event.status === "published";
   const dateUnderstood = Boolean(parseEventDate(fields.dateLabel, fields.timeLabel));
@@ -125,6 +129,11 @@ export default function EditorPage() {
     const file = e.target.files?.[0];
     if (!file) return;
     setPhotoError("");
+    if (isDraftOnly && file.size > 1.5 * 1024 * 1024) {
+      setPhotoError("Photos over 1.5 MB need a free account. Sign in, or pick a smaller photo.");
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      return;
+    }
     setUploadingPhoto(true);
     try {
       const dataUrl = await new Promise((resolve, reject) => {
@@ -133,9 +142,10 @@ export default function EditorPage() {
         reader.onerror = reject;
         reader.readAsDataURL(file);
       });
-      const res = await inviteApi.uploadImage(dataUrl);
+      // Drafts keep the photo in the browser; it's uploaded when they sign in
+      const url = isDraftOnly ? dataUrl : (await inviteApi.uploadImage(dataUrl)).url;
       updateEventDesign(event.id, (d) => {
-        d.photoUrl = res.url;
+        d.photoUrl = url;
         d.photoShape = d.photoShape || "arch";
         return d;
       });
@@ -178,6 +188,10 @@ export default function EditorPage() {
   }
 
   function handlePublish() {
+    if (isDraftOnly) {
+      setSignInReason("publish");
+      return;
+    }
     updateEventMeta(event.id, { status: isPublished ? "draft" : "published" });
   }
 
@@ -196,6 +210,16 @@ export default function EditorPage() {
               onChange={(e) => updateEventMeta(event.id, { title: e.target.value })}
               className="w-full max-w-md truncate rounded bg-transparent font-display text-lg font-bold outline-none hover:bg-sunken focus:bg-sunken"
             />
+            {isDraftOnly ? (
+              <p
+                role="status"
+                className={`text-sm ${syncStatus === "local-full" ? "font-medium text-rose-700" : "text-muted"}`}
+              >
+                {syncStatus === "local-full"
+                  ? "This browser is out of space. Save to your account to keep your changes."
+                  : "Saved in this browser only"}
+              </p>
+            ) : (
             <p
               role="status"
               className={`flex items-center gap-1.5 text-sm ${syncStatus === "offline" ? "font-medium text-rose-700" : "text-muted"}`}
@@ -207,6 +231,7 @@ export default function EditorPage() {
                 ? "Not saved, server unreachable"
                 : "Saved"}
             </p>
+            )}
           </div>
         </div>
 
@@ -219,12 +244,32 @@ export default function EditorPage() {
             {isPublished && <Check className="h-4 w-4 text-success" />}
             {isPublished ? "Published" : "Publish"}
           </button>
-          <Link to={`/events/${event.id}/share`} className="btn btn-primary">
-            <Users className="h-4 w-4" />
-            Invite guests
-          </Link>
+          {isDraftOnly ? (
+            <>
+              <button type="button" onClick={() => setSignInReason("share")} className="btn btn-secondary">
+                <Users className="h-4 w-4" />
+                Invite guests
+              </button>
+              <button type="button" onClick={() => setSignInReason("save")} className="btn btn-primary">
+                <Cloud className="h-4 w-4" />
+                Save
+              </button>
+            </>
+          ) : (
+            <Link to={`/events/${event.id}/share`} className="btn btn-primary">
+              <Users className="h-4 w-4" />
+              Invite guests
+            </Link>
+          )}
         </div>
       </div>
+
+      <SignInPrompt
+        open={Boolean(signInReason)}
+        reason={signInReason || "save"}
+        eventId={event.id}
+        onClose={() => setSignInReason(null)}
+      />
 
       <div className="grid flex-1 lg:grid-cols-12">
         {/* LEFT PANE: Couple Photo + AI Assistant + Invitation Text + Sub-Event Schedule */}

@@ -10,6 +10,12 @@ if (process.env.NODE_ENV === "production" && JWT_SECRET === DEFAULT_DEV_SECRET) 
   );
 }
 
+// The demo account's password is public, so it only works outside production
+export const DEMO_USER_ID = "user-demo-1";
+export function demoAccountEnabled() {
+  return process.env.NODE_ENV !== "production";
+}
+
 export function generateInviteToken() {
   return crypto.randomBytes(16).toString("hex");
 }

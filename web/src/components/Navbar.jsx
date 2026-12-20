@@ -28,7 +28,7 @@ export default function Navbar() {
   const navItems = [
     { to: "/dashboard", label: "Events", icon: CalendarHeart },
     { to: "/templates", label: "Templates", icon: LayoutTemplate },
-    ...(eventId
+    ...(eventId && isAuthenticated
       ? [
           { to: `/events/${eventId}/share`, label: "Guests", icon: Users },
           { to: `/events/${eventId}/checkin`, label: "Check-in", icon: ScanLine },
