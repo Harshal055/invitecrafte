@@ -72,6 +72,7 @@ export default function GuestSharingPage() {
 
   const [csvText, setCsvText] = useState("");
   const [showCsv, setShowCsv] = useState(false);
+  const [guestError, setGuestError] = useState("");
   const [copiedId, setCopiedId] = useState(null);
   const [copiedSingle, setCopiedSingle] = useState(false);
 
@@ -116,7 +117,13 @@ export default function GuestSharingPage() {
   async function handleAddGuest(e) {
     e.preventDefault();
     if (!name.trim()) return;
-    await addGuest(event.id, { name, phone, group });
+    setGuestError("");
+    try {
+      await addGuest(event.id, { name, phone, group });
+    } catch (err) {
+      setGuestError(err.message);
+      return;
+    }
     setName("");
     setPhone("");
   }
@@ -132,8 +139,14 @@ export default function GuestSharingPage() {
       })
       .filter((g) => g.name);
 
+    setGuestError("");
     if (parsed.length > 0) {
-      await importGuestsBulk(event.id, parsed);
+      try {
+        await importGuestsBulk(event.id, parsed);
+      } catch (err) {
+        setGuestError(err.message);
+        return;
+      }
     }
     setCsvText("");
     setShowCsv(false);
@@ -215,6 +228,14 @@ export default function GuestSharingPage() {
                 Add guest
               </button>
             </form>
+            {guestError && (
+              <p role="alert" className="mt-3 rounded-lg bg-rose-50 px-3.5 py-3 text-sm font-medium text-rose-700">
+                {guestError}{" "}
+                <Link to="/pricing" className="font-semibold underline underline-offset-4">
+                  See plans
+                </Link>
+              </p>
+            )}
 
             <button
               type="button"

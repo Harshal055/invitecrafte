@@ -42,7 +42,10 @@ async function request(path, options = {}) {
         );
       }
     }
-    throw new Error(data.message || `API error (${res.status})`);
+    const err = new Error(data.message || `API error (${res.status})`);
+    err.status = res.status;
+    err.code = data.code;
+    throw err;
   }
   return data;
 }

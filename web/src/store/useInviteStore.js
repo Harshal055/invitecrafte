@@ -230,7 +230,10 @@ export const useInviteStore = create((set, get) => ({
         syncStatus: "synced",
       }));
       return data.event;
-    } catch {
+    } catch (err) {
+      set({ syncStatus: "synced" });
+      // The server said no (for example a paid design): don't fake a local copy
+      if (err.status === 403) throw err;
       const template =
         get().templates.find((t) => t.id === templateId) || get().templates[0];
       const fallbackEvent = buildLocalEvent(template, customPrompt);
@@ -353,7 +356,8 @@ export const useInviteStore = create((set, get) => ({
       const data = await inviteApi.addGuest(eventId, { name, phone, email, plusOneAllowed, group });
       set((state) => ({ guests: [data.guest, ...state.guests], syncStatus: "synced" }));
       return data.guest;
-    } catch {
+    } catch (err) {
+      if (err.status) throw err; // the server refused it, such as the plan's guest limit
       const fallbackGuest = {
         id: `gst-${Date.now()}`,
         eventId,
@@ -382,7 +386,8 @@ export const useInviteStore = create((set, get) => ({
         guests: [...(data.guests || []), ...state.guests],
         syncStatus: "synced",
       }));
-    } catch {
+    } catch (err) {
+      if (err.status) throw err;
       for (const g of guestList) {
         await get().addGuest(eventId, g);
       }

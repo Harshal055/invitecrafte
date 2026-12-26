@@ -23,6 +23,8 @@ export default function TemplateGalleryPage() {
     try {
       const evt = await createEventFromTemplate(tpl.id);
       navigate(`/editor/${evt.id}`);
+    } catch (err) {
+      if (err.code === "UPGRADE_REQUIRED") navigate("/pricing");
     } finally {
       setBusyId(null);
     }

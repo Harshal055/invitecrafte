@@ -33,7 +33,15 @@ app.use(
   })
 );
 app.use(cors());
-app.use(express.json({ limit: "6mb" }));
+app.use(
+  express.json({
+    limit: "6mb",
+    // Payment webhooks are checked against the exact bytes Razorpay sent
+    verify: (req, res, buf) => {
+      if (req.originalUrl.startsWith("/api/v1/billing/webhook")) req.rawBody = buf;
+    },
+  })
+);
 
 app.use("/uploads", express.static(UPLOADS_DIR));
 

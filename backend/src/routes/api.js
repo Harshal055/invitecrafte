@@ -17,7 +17,12 @@ import {
 import { SUBSCRIPTION_PLANS } from "../../../packages/shared-types/index.js";
 import { store, persistStore } from "../services/dataService.js";
 import { generateOrEditWithAi } from "../services/aiService.js";
-import { createCheckoutOrder, orderMatchesPurchase, verifyCheckoutSignature } from "../services/billingService.js";
+import {
+  createCheckoutOrder,
+  orderMatchesPurchase,
+  verifyCheckoutSignature,
+  verifyWebhookSignature,
+} from "../services/billingService.js";
 import { storeImageDataUrl } from "../services/mediaService.js";
 import { sendPasswordResetEmail, sendVerificationEmail } from "../services/mailService.js";
 import { DEMO_USER_ID, demoAccountEnabled, generateInviteToken, hashToken, signAccessToken } from "../utils/tokens.js";
@@ -91,6 +96,42 @@ function isValidDesign(designData) {
 
 const INVALID_DESIGN = { success: false, message: "This invitation design is not valid." };
 const SAMPLE_EVENT_ID = "evt-rahul-priya";
+
+// --- Plans: what each account may use ---
+function planForUser(userId) {
+  const user = store.users.find((u) => u.id === userId);
+  const planId = user?.subscription?.plan || "free";
+  return SUBSCRIPTION_PLANS.find((p) => p.id === planId) || SUBSCRIPTION_PLANS[0];
+}
+
+// Guests each invitation may still take on its owner's plan
+function guestSlotsLeft(event) {
+  const used = store.guests.filter((g) => g.eventId === event.id).length;
+  return Math.max(0, planForUser(event.ownerId).guestLimit - used);
+}
+
+function guestLimitResponse(res, event, extra = "") {
+  const plan = planForUser(event.ownerId);
+  return res.status(403).json({
+    success: false,
+    code: "GUEST_LIMIT",
+    message: `The ${plan.name} plan allows ${plan.guestLimit} guests per invitation.${extra} Upgrade your plan to add more.`,
+  });
+}
+
+// Gives the user a paid plan. Safe to call twice for the same order.
+function applyPaidPlan(user, plan, orderId, paymentId) {
+  if (user.subscription?.lastOrderId === orderId && user.subscription?.plan === plan.id) return false;
+  user.subscription = {
+    plan: plan.id,
+    expiresAt: null,
+    updatedAt: new Date().toISOString(),
+    lastOrderId: orderId,
+    lastPaymentId: paymentId,
+  };
+  persistStore();
+  return true;
+}
 const EVENT_TYPES = ["wedding", "engagement", "birthday", "reception", "housewarming", "other"];
 
 const EVENT_FIELD_CHECKS = {
@@ -422,14 +463,7 @@ router.post("/billing/verify", resolveUser, async (req, res) => {
     return res.status(400).json({ success: false, message: "This payment is for a different plan or account." });
   }
 
-  user.subscription = {
-    plan: plan.id,
-    expiresAt: null,
-    updatedAt: new Date().toISOString(),
-    lastOrderId: orderId,
-    lastPaymentId: paymentId,
-  };
-  persistStore();
+  applyPaidPlan(user, plan, orderId, paymentId);
 
   const token = signAccessToken(user);
   return res.json({
@@ -438,6 +472,29 @@ router.post("/billing/verify", resolveUser, async (req, res) => {
     user: toPublicUser(user),
     message: `Upgraded to ${plan.name}!`,
   });
+});
+
+// Razorpay calls this when an order is paid, so the plan is given even if the buyer
+// closed the page before the browser could confirm. Set the same secret in the Razorpay
+// dashboard (Settings > Webhooks, event "order.paid") and in RAZORPAY_WEBHOOK_SECRET.
+router.post("/billing/webhook", (req, res) => {
+  if (!verifyWebhookSignature(req.rawBody, req.get("x-razorpay-signature"))) {
+    return res.status(400).json({ success: false, message: "Invalid signature." });
+  }
+  if (req.body?.event !== "order.paid") return res.json({ success: true, ignored: true });
+
+  const order = req.body.payload?.order?.entity || {};
+  const paymentId = req.body.payload?.payment?.entity?.id || "";
+  const plan = SUBSCRIPTION_PLANS.find((p) => p.id === order.notes?.planId && p.priceInr > 0);
+  const user = store.users.find((u) => u.id === order.notes?.userId);
+  if (!plan || !user || order.amount !== plan.priceInr * 100) {
+    console.error(`[InviteCraft Billing] Paid order ${order.id} doesn't match a plan or user.`);
+    return res.json({ success: true, ignored: true });
+  }
+  if (applyPaidPlan(user, plan, order.id, paymentId)) {
+    console.log(`[InviteCraft Billing] ${plan.id} plan given to ${user.id} from webhook (order ${order.id}).`);
+  }
+  return res.json({ success: true });
 });
 
 // --- Templates & Themes ---
@@ -486,6 +543,13 @@ router.post("/events", resolveUser, aiLimiterForPrompts, async (req, res) => {
   if (designData && !isValidDesign(designData)) return res.status(400).json(INVALID_DESIGN);
 
   const template = STARTER_TEMPLATES.find((t) => t.id === templateId) || STARTER_TEMPLATES[0];
+  if (template.tier === "premium" && !planForUser(req.user.sub).premiumTemplates) {
+    return res.status(403).json({
+      success: false,
+      code: "UPGRADE_REQUIRED",
+      message: "This design is part of a paid plan. Upgrade to use it.",
+    });
+  }
   let resolvedDesign = designData
     ? JSON.parse(JSON.stringify(designData))
     : JSON.parse(JSON.stringify(template.designData));
@@ -684,6 +748,7 @@ router.post("/events/:id/guests", resolveUser, (req, res) => {
   if (!name || !String(name).trim()) {
     return res.status(400).json({ success: false, message: "Guest name is required." });
   }
+  if (guestSlotsLeft(event) < 1) return guestLimitResponse(res, event);
 
   const guest = createGuestRecord(event.id, { name, phone, email, plusOneAllowed, group });
   persistStore();
@@ -694,13 +759,14 @@ router.post("/events/:id/guests/import", resolveUser, (req, res) => {
   const event = findOwnedEvent(req.params.id, req.user.sub);
   if (!event) return res.status(404).json({ success: false, message: "Event not found" });
 
-  const items = Array.isArray(req.body?.guests) ? req.body.guests : [];
-  const created = [];
-  for (const item of items) {
-    if (item && item.name && String(item.name).trim()) {
-      created.push(createGuestRecord(event.id, item));
-    }
+  const items = (Array.isArray(req.body?.guests) ? req.body.guests : []).filter(
+    (item) => item && item.name && String(item.name).trim()
+  );
+  const slots = guestSlotsLeft(event);
+  if (items.length > slots) {
+    return guestLimitResponse(res, event, ` You can add ${slots} more, and this list has ${items.length}.`);
   }
+  const created = items.map((item) => createGuestRecord(event.id, item));
   persistStore();
   return res.status(201).json({ success: true, guests: created });
 });
@@ -916,6 +982,14 @@ router.post("/public/events/:slug/access", guestLookupLimiter, (req, res) => {
       code: "NOT_INVITED",
       message:
         "This is a private invite-only event. Your phone number is not on the guest list — please contact the host.",
+    });
+  }
+
+  if (guestSlotsLeft(event) < 1) {
+    return res.status(403).json({
+      success: false,
+      code: "GUEST_LIST_FULL",
+      message: "This guest list is full. Please contact the host.",
     });
   }
 

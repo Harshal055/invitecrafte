@@ -68,6 +68,16 @@ export async function createCheckoutOrder(planId, userId) {
   };
 }
 
+// Checks that a webhook really came from Razorpay (signed with RAZORPAY_WEBHOOK_SECRET)
+export function verifyWebhookSignature(rawBody, signature) {
+  const secret = process.env.RAZORPAY_WEBHOOK_SECRET?.trim();
+  if (!secret || !rawBody || !signature) return false;
+  const expected = crypto.createHmac("sha256", secret).update(rawBody).digest("hex");
+  const a = Buffer.from(expected);
+  const b = Buffer.from(String(signature));
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 export function verifyCheckoutSignature({ orderId, paymentId, signature }) {
   if (!orderId) return false;
   const keyId = process.env.RAZORPAY_KEY_ID?.trim();

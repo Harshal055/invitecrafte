@@ -23,6 +23,9 @@ services:
         sync: false
       - key: RAZORPAY_KEY_SECRET
         sync: false
+      # Razorpay dashboard > Settings > Webhooks, event "order.paid"
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false
       - key: IMAGEKIT_URL_ENDPOINT
         sync: false
       - key: IMAGEKIT_PUBLIC_KEY
